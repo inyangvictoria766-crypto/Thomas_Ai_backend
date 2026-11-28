@@ -522,6 +522,7 @@ async def replicate_edit(
             REPLICATE_MODEL,
             provider_cost
         )
+        provider_cost_recorded = accounting_recorded
 
         print(
             "REPLICATE EDIT ACCOUNTING:",
