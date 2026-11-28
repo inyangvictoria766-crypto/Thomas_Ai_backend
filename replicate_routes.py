@@ -477,9 +477,11 @@ async def replicate_edit(
 
             time.sleep(2)
 
+        
         if not generation_succeeded:
-            raise TimeoutError(
-                "Replicate editing timed out."
+            raise HTTPException(
+              status_code=504,
+              detail="Replicate editing timed out. Provider cost requires reconciliation."
             )
         
         
