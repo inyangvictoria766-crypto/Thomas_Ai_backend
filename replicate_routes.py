@@ -511,9 +511,16 @@ async def replicate_edit(
                 "Cloudinary returned no image URL."
             )
 
+        
         print(
             "REPLICATE EDIT COMPLETED:",
             prediction_id,
+            flush=True
+        )
+
+        print(
+            "REPLICATE EDIT METRICS:",
+            prediction.get("metrics"),
             flush=True
         )
 
