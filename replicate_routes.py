@@ -1,4 +1,3 @@
-
 import os
 import time
 import requests
@@ -8,6 +7,7 @@ from fastapi import HTTPException, Depends
 from fastapi.security import HTTPAuthorizationCredentials
 
 import thomas_ai
+
 
 app = thomas_ai.app
 
