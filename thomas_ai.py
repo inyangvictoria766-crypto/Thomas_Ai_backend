@@ -41,8 +41,8 @@ cloudinary.config(
 #credits costs 
 CREDIT_COSTS = {
     "low": 1,
-    "medium": 2,
-    "high": 7
+    "medium": 4,
+    "high": 10
 }
 
 OPENAI_MAX_IMAGE_RESERVATION_USD = Decimal("0.15")
