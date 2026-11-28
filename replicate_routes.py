@@ -402,9 +402,9 @@ async def replicate_edit(
     )
 
     estimated_cost = (
-        REPLICATE_PRICES[quality]
-        * Decimal("1.10")
-    )
+    REPLICATE_PRICES[quality]
+    * REPLICATE_RESERVATION_MULTIPLIER
+        )
 
     if not thomas_ai.reserve_provider_budget(
         "replicate",
