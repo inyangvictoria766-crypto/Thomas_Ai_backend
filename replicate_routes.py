@@ -480,18 +480,19 @@ async def replicate_edit(
                 "Replicate editing timed out."
             )
         
+        
+        
         provider_cost = REPLICATE_PRICES[quality]
-             accounting_recorded = thomas_ai.record_generation(
-             current_user["user_id"],
-              quality,
-             "replicate",
-              reservation_id,
-              REPLICATE_MODEL,
-               provider_cost
+        accounting_recorded = thomas_ai.record_generation(
+            current_user["user_id"],
+            quality,
+            "replicate",
+            reservation_id,
+            REPLICATE_MODEL,
+            provider_cost
         )
 
         provider_cost_recorded = accounting_recorded
-
         output = prediction.get("output")
 
         if isinstance(output, list):
@@ -557,33 +558,45 @@ async def replicate_edit(
             )
         }
 
-    except Exception as error:
-        print(
-            "REPLICATE EDIT ERROR:",
-            repr(error),
-            flush=True
-        )
 
-        if not provider_cost_recorded:
+    
+    except Exception as error:
+        
+        print(
+        "REPLICATE EDIT ERROR:",
+        repr(error),
+        flush=True
+        )
+        
+        if not generation_succeeded:
+            
             try:
+                
                 thomas_ai.release_provider_budget(
-                    reservation_id
+                reservation_id
                 )
             except Exception as release_error:
+                
                 print(
-                    "EDIT RELEASE ERROR:",
-                    repr(release_error),
-                    flush=True
+                "EDIT RELEASE ERROR:",
+                repr(release_error),
+                flush=True
                 )
 
+        try:
             thomas_ai.refund_credits(
-                current_user["user_id"],
-                reservation_id,
-                quality
+            current_user["user_id"],
+            reservation_id,
+            quality
             )
+        except Exception as refund_error:
+            print(
+            "EDIT REFUND ERROR:",
+            repr(refund_error),
+            flush=True
+        )
 
         raise HTTPException(
             status_code=502,
             detail="Image editing failed."
         )
-    
