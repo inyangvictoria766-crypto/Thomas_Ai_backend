@@ -510,6 +510,23 @@ async def replicate_edit(
             raise RuntimeError(
                 "Cloudinary returned no image URL."
             )
+        
+        provider_cost = REPLICATE_PRICES[quality]
+
+        accounting_recorded = thomas_ai.record_generation(
+            current_user["user_id"],
+            quality,
+            "replicate",
+            reservation_id,
+            REPLICATE_MODEL,
+            provider_cost
+        )
+
+        print(
+            "REPLICATE EDIT ACCOUNTING:",
+            accounting_recorded,
+            flush=True
+        )
 
         
         print(
@@ -532,7 +549,9 @@ async def replicate_edit(
             "credits_used": confirmed_credits,
             "remaining_credits": new_balance,
             "status": "success",
-            "accounting_status": "pending"
+            "accounting_status": (
+    "recorded" if accounting_recorded else "pending"
+            )
         }
 
     except Exception as error:
