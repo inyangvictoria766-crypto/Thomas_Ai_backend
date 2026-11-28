@@ -479,6 +479,18 @@ async def replicate_edit(
             raise TimeoutError(
                 "Replicate editing timed out."
             )
+        
+        provider_cost = REPLICATE_PRICES[quality]
+             accounting_recorded = thomas_ai.record_generation(
+             current_user["user_id"],
+              quality,
+             "replicate",
+              reservation_id,
+              REPLICATE_MODEL,
+               provider_cost
+        )
+
+        provider_cost_recorded = accounting_recorded
 
         output = prediction.get("output")
 
@@ -512,17 +524,6 @@ async def replicate_edit(
                 "Cloudinary returned no image URL."
             )
         
-        provider_cost = REPLICATE_PRICES[quality]
-
-        accounting_recorded = thomas_ai.record_generation(
-            current_user["user_id"],
-            quality,
-            "replicate",
-            reservation_id,
-            REPLICATE_MODEL,
-            provider_cost
-        )
-        provider_cost_recorded = accounting_recorded
 
         print(
             "REPLICATE EDIT ACCOUNTING:",
@@ -563,7 +564,7 @@ async def replicate_edit(
             flush=True
         )
 
-        if not generation_succeeded:
+        if not provider_cost_recorded:
             try:
                 thomas_ai.release_provider_budget(
                     reservation_id
