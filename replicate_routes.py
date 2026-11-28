@@ -469,9 +469,10 @@ async def replicate_edit(
                 break
 
             if prediction["status"] in ("failed", "canceled"):
+                replicate_failed = True
                 raise RuntimeError(
-                    "Replicate editing failed."
-                )
+                "Replicate editing failed."
+               )
 
             time.sleep(2)
 
@@ -568,8 +569,7 @@ async def replicate_edit(
         flush=True
         )
         
-        if not generation_succeeded:
-            
+        if replicate_failed:
             try:
                 
                 thomas_ai.release_provider_budget(
