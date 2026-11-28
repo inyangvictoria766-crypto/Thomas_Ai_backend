@@ -359,6 +359,7 @@ async def replicate_edit(
     prompt: str,
     image_url: str,
     quality: str,
+    confirmed_credits: int,
     current_user: dict = Depends(thomas_ai.get_authenticated_user)
 ):
     if quality not in REPLICATE_PRICES:
@@ -379,7 +380,14 @@ async def replicate_edit(
         "high": 10
     }[quality]
 
-    confirmed_credits = credits_required
+    if confirmed_credits != credits_required:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "Credit confirmation does not match.",
+                "credits_required": credits_required
+            }
+        )
 
     if current_user["credits"] < confirmed_credits:
         raise HTTPException(
