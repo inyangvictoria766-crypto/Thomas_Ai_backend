@@ -424,6 +424,7 @@ async def replicate_edit(
 
     generation_succeeded = False
     provider_cost_recorded = False
+    replicate_failed = False
 
     try:
         headers = {
