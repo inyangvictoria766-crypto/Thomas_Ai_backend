@@ -3117,26 +3117,45 @@ def character_replacement_status(
     
     data = get_character_replacement_status(generation_id)
 
-    provider_status = data.get("status")
+    
+    replicate_status = data.get("status")
+    status_mapping = {
+         "starting": "queued",
+         "processing": "generating",
+         "succeeded": "completed",
+         "failed": "error",
+         "canceled": "error"
+    }
+
+    provider_status = status_mapping.get(replicate_status)
 
     result_video_url = None
     provider_usage = None
-
+    
+    
     if provider_status == "completed":
-        
-        result_video_url = data.get("video", {}).get("url")
-        provider_usage = data.get("meta", {}).get("usage", {})
+
+        output = data.get("output")
+
+        if isinstance(output, list):
+            result_video_url = (
+                output[0] if output else None
+            )
+        else:
+            result_video_url = output
+
+        provider_usage = data.get("metrics", {})
 
         print(
-            "AIMLAPI PROVIDER USAGE:",
+            "REPLICATE PROVIDER USAGE:",
             provider_usage,
             flush=True
         )
 
-        if not result_video_url:
+        if not isinstance(result_video_url, str) or not result_video_url.startswith("https://"):
             raise HTTPException(
                 status_code=502,
-                detail="Completed job has no video URL."
+                detail="Completed job has no valid video URL."
             )
 
     allowed_statuses = {
@@ -3151,6 +3170,7 @@ def character_replacement_status(
             status_code=502,
             detail="Invalid provider job status."
         )
+        
         
     
     if provider_status == "error":
