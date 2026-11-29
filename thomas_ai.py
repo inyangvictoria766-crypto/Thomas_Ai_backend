@@ -2914,9 +2914,8 @@ def character_replacement(
     # Pricing is not yet verified.
     from decimal import Decimal
 
-    estimated_provider_cost = (
-    Decimal(str(duration)) * Decimal("0.04")
-    )
+    
+    estimated_provider_cost = Decimal(str(duration)) * Decimal("0.02")
 
     if estimated_provider_cost is None:
         refund_credits(
