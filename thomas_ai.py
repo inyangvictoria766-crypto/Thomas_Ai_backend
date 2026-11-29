@@ -3170,19 +3170,49 @@ def character_replacement_status(
     output_duration = saved_output_duration
     
     
+    
     if provider_status == "completed":
-        
-        
+
         if not saved_result_url:
-            
             cloudinary_result = cloudinary.uploader.upload(
                 result_video_url,
-                 folder="thomas_ai/character_replacement/results",
+                folder="thomas_ai/character_replacement/results",
                 resource_type="video"
             )
 
             result_video_url = cloudinary_result["secure_url"]
             output_duration = cloudinary_result.get("duration")
+
+        else:
+            result_video_url = saved_result_url
+            output_duration = saved_output_duration
+
+        if not output_duration or output_duration <= 0:
+            raise HTTPException(
+                status_code=502,
+                detail="Output video duration is unavailable."
+            )
+
+        from decimal import Decimal
+
+        provider_cost = (
+            Decimal(str(output_duration)) * Decimal("0.02")
+        )
+
+        accounting_recorded = record_generation(
+            current_user["user_id"],
+            "480p",
+            "replicate",
+            job[1],
+            "wan-video/wan-2.2-animate-replace",
+            provider_cost
+        )
+
+        if not accounting_recorded:
+            print(
+                "CHARACTER REPLACEMENT ACCOUNTING FAILED",
+                flush=True
+            )
 
         else:
             result_video_url = saved_result_url
@@ -3194,17 +3224,10 @@ def character_replacement_status(
             result_video_url = (
                 output[0] if output else None
             )
-        else:
-            result_video_url = output
-
-        provider_usage = data.get("metrics", {})
         
-
-        print(
-            "REPLICATE PROVIDER USAGE:",
-            provider_usage,
-            flush=True
-        )
+        else:
+            result_video_url = saved_result_url
+            output_duration = saved_output_duration
 
         if not isinstance(result_video_url, str) or not result_video_url.startswith("https://"):
             raise HTTPException(
