@@ -3141,11 +3141,7 @@ def character_replacement_status(
         saved_provider_usage = job[4] or {}
         saved_output_duration = job[5]
 
-        if not job:
-            raise HTTPException(
-                status_code=404,
-                detail="Character replacement job not found."
-            )
+        
 
     finally:
         connection.close()
