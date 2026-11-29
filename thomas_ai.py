@@ -2675,6 +2675,7 @@ class CharacterReplaceRequest(BaseModel):
     resolution: str = "480p"
     
 
+
 def submit_character_replacement(
     video_url,
     image_url,
@@ -2683,42 +2684,46 @@ def submit_character_replacement(
     import os
     import requests
 
-    api_key = os.getenv("AIMLAPI_API_KEY")
+    api_key = os.getenv("REPLICATE_API_TOKEN")
 
     if not api_key:
-        raise ValueError("AIMLAPI_API_KEY is missing.")
+        raise ValueError("REPLICATE_API_TOKEN is missing.")
+
+    if resolution != "480p":
+        raise ValueError("Only 480p is currently supported.")
 
     response = requests.post(
-        "https://api.aimlapi.com/v2/video/generations",
+        "https://api.replicate.com/v1/models/wan-video/wan-2.2-animate-replace/predictions",
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json"
         },
         json={
-            "model": "alibaba/wan2.2-14b-animate-replace",
-            "video_url": video_url,
-            "image_url": image_url,
-            "resolution": resolution
+            "input": {
+                "video": video_url,
+                "character_image": image_url,
+                "resolution": "480",
+                "go_fast": True,
+                "merge_audio": True
+            }
         },
         timeout=60
     )
 
     if response.status_code >= 400:
         raise ValueError(
-            f"AI/ML API error: {response.text[:1000]}"
+            f"Replicate API error: {response.text[:1000]}"
         )
 
-    
     data = response.json()
 
-    generation_id = data.get("id")
-
-    if not generation_id:
+    if not data.get("id"):
         raise ValueError(
-            "AI/ML API did not return a generation ID."
+            "Replicate did not return a prediction ID."
         )
 
     return data
+    
     
 
 def get_character_replacement_status(generation_id):
