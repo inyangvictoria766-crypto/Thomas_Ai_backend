@@ -2726,36 +2726,38 @@ def submit_character_replacement(
     
     
 
+
 def get_character_replacement_status(generation_id):
     import os
     import requests
 
-    api_key = os.getenv("AIMLAPI_API_KEY")
+    api_key = os.getenv("REPLICATE_API_TOKEN")
 
     if not api_key:
-        raise ValueError("AIMLAPI_API_KEY is missing.")
+        raise ValueError("REPLICATE_API_TOKEN is missing.")
 
     response = requests.get(
-        "https://api.aimlapi.com/v2/video/generations",
+        f"https://api.replicate.com/v1/predictions/{generation_id}",
         headers={
             "Authorization": f"Bearer {api_key}"
-        },
-        params={
-            "generation_id": generation_id
         },
         timeout=30
     )
 
     if response.status_code >= 400:
         raise ValueError(
-            f"AI/ML API status error: {response.text[:1000]}"
+            f"Replicate status error: {response.text[:1000]}"
         )
 
     data = response.json()
+
     if not isinstance(data, dict):
-        raise ValueError("Invalid AI/ML API status response.")
+        raise ValueError(
+            "Invalid Replicate status response."
+        )
 
     return data
+    
     
 def validate_character_video_duration(duration):
     import math
