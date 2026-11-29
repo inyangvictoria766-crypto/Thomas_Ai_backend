@@ -3230,22 +3230,24 @@ def character_replacement_status(
     try:
         cursor = connection.cursor()
 
+        
         cursor.execute("""
-            UPDATE character_replacement_jobs
-            SET status = %s,
-            result_video_url = COALESCE(%s, result_video_url),
-            provider_usage = COALESCE(%s, provider_usage),
-            updated_at = NOW()
-            WHERE generation_id = %s
-              AND user_id = %s
-        """,(
-            provider_status,
-            result_video_url,
-            provider_usage if provider_status == "completed" else None,
-            generation_id,
-            current_user["user_id"]
-           ))
-
+                UPDATE character_replacement_jobs
+                SET status = %s,
+                    result_video_url = COALESCE(%s, result_video_url),
+                    provider_usage = COALESCE(%s, provider_usage),
+                    output_duration = COALESCE(%s, output_duration),
+                    updated_at = NOW()
+                WHERE generation_id = %s
+                  AND user_id = %s
+            """, (
+                provider_status,
+                result_video_url,
+                provider_usage if provider_status == "completed" else None,
+                output_duration,
+                generation_id,
+                current_user["user_id"]
+            ))
         if cursor.rowcount != 1:
             raise HTTPException(
                 status_code=404,
