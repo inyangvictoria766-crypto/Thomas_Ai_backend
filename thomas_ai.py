@@ -3113,9 +3113,14 @@ def character_replacement_status(
 
     try:
         cursor = connection.cursor()
-
         cursor.execute("""
-            SELECT status, reservation_id, duration_seconds, result_video_url
+            SELECT
+                status,
+                reservation_id,
+                duration_seconds,
+                result_video_url,
+                provider_usage,
+                output_duration
             FROM character_replacement_jobs
             WHERE generation_id = %s
               AND user_id = %s
@@ -3125,8 +3130,16 @@ def character_replacement_status(
         ))
 
         job = cursor.fetchone()
+
+        if not job:
+            raise HTTPException(
+                status_code=404,
+                detail="Character replacement job not found."
+            )
+
         saved_result_url = job[3]
         saved_provider_usage = job[4] or {}
+        saved_output_duration = job[5]
 
         if not job:
             raise HTTPException(
