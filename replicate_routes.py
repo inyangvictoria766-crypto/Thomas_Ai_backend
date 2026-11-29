@@ -5,6 +5,7 @@ import requests
 from decimal import Decimal
 from fastapi import HTTPException, Depends
 from fastapi.security import HTTPAuthorizationCredentials
+from fastapi import Form, File
 
 import thomas_ai
 
