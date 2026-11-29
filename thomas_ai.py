@@ -2931,10 +2931,10 @@ def character_replacement(
 
     try:
         budget_reserved = reserve_provider_budget(
-            "aimlapi",
-            reservation_id,
-            estimated_provider_cost
-        )
+    "replicate",
+    reservation_id,
+    estimated_provider_cost
+)
 
     except Exception as error:
         print(
