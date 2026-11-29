@@ -3094,7 +3094,7 @@ def character_replacement_status(
         cursor = connection.cursor()
 
         cursor.execute("""
-            SELECT status, reservation_id
+            SELECT status, reservation_id, duration_seconds
             FROM character_replacement_jobs
             WHERE generation_id = %s
               AND user_id = %s
