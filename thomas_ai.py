@@ -3166,6 +3166,7 @@ def character_replacement_status(
             result_video_url = output
 
         provider_usage = data.get("metrics", {})
+        output_duration = data.get("output_duration")
 
         print(
             "REPLICATE PROVIDER USAGE:",
