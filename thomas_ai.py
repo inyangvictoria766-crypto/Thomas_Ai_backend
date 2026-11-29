@@ -1620,6 +1620,7 @@ def record_generation(
                                 updated_at = NOW();
                          """, (provider, cost_minor))
                         
+                
                 # 9. Settle the reservation.
                 cursor.execute("""
                     UPDATE provider_cost_reservations
@@ -1637,11 +1638,32 @@ def record_generation(
                     provider
                 ))
 
-                if cursor.fetchone() is None:
+                settled_reservation = cursor.fetchone()
+
+                if settled_reservation is None:
+                    cursor.execute("""
+                        SELECT status, actual_cost_minor
+                        FROM provider_cost_reservations
+                        WHERE reservation_id = %s
+                          AND provider = %s
+                        FOR UPDATE;
+                    """, (
+                        reservation_id,
+                        provider
+                    ))
+
+                    existing = cursor.fetchone()
+
+                    if (
+                        existing is not None
+                        and existing[0] == "settled"
+                        and existing[1] == cost_minor
+                    ):
+                        return True
+
                     raise ValueError(
                         "Provider reservation could not be settled."
                     )
-
                 # 10. Mark generation accounting as recorded.
                 cursor.execute("""
                     UPDATE generation_history
