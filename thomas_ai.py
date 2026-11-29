@@ -3164,6 +3164,7 @@ def character_replacement_status(
     }
 
     provider_status = status_mapping.get(replicate_status)
+    provider_usage = saved_provider_usage
 
     result_video_url = None
     provider_usage = None
@@ -3173,6 +3174,7 @@ def character_replacement_status(
     
     
     if provider_status == "completed":
+        provider_usage = data.get("metrics", {})
 
         if not saved_result_url:
             output = data.get("output")
