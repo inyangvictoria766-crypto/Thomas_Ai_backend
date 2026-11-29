@@ -3126,6 +3126,7 @@ def character_replacement_status(
 
         job = cursor.fetchone()
         saved_result_url = job[3]
+        saved_provider_usage = job[4] or {}
 
         if not job:
             raise HTTPException(
