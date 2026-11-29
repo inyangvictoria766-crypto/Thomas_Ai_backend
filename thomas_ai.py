@@ -3155,6 +3155,15 @@ def character_replacement_status(
     
     
     if provider_status == "completed":
+        
+        cloudinary_result = cloudinary.uploader.upload(
+            result_video_url,
+            folder="thomas_ai/character_replacement/results",
+            resource_type="video"
+        )
+        result_video_url = cloudinary_result["secure_url"
+        output_duration = cloudinary_result.get("duration")
+        
 
         output = data.get("output")
 
