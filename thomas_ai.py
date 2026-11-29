@@ -3160,6 +3160,11 @@ def character_replacement_status(
     }
 
     provider_status = status_mapping.get(replicate_status)
+    if provider_status is None:
+        raise HTTPException(
+            status_code=502,
+            detail="Unknown Replicate job status."
+    )
     provider_usage = saved_provider_usage
 
     result_video_url = saved_result_url
