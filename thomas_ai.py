@@ -3115,7 +3115,7 @@ def character_replacement_status(
         cursor = connection.cursor()
 
         cursor.execute("""
-            SELECT status, reservation_id, duration_seconds
+            SELECT status, reservation_id, duration_seconds, result_video_url
             FROM character_replacement_jobs
             WHERE generation_id = %s
               AND user_id = %s
@@ -3125,6 +3125,7 @@ def character_replacement_status(
         ))
 
         job = cursor.fetchone()
+        saved_result_url = job[3]
 
         if not job:
             raise HTTPException(
