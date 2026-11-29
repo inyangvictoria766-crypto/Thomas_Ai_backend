@@ -3154,6 +3154,7 @@ def character_replacement_status(
 
     result_video_url = None
     provider_usage = None
+    output_duration = None
     
     
     if provider_status == "completed":
