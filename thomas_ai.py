@@ -3162,11 +3162,9 @@ def character_replacement_status(
     provider_status = status_mapping.get(replicate_status)
     provider_usage = saved_provider_usage
 
-    result_video_url = None
-    provider_usage = None
+    result_video_url = saved_result_url
+    provider_usage = saved_provider_usage
     output_duration = saved_output_duration
-    
-    
     
     
     if provider_status == "completed":
