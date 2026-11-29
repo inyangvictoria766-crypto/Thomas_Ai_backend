@@ -3167,6 +3167,11 @@ def character_replacement_status(
 
         provider_usage = data.get("metrics", {})
         output_duration = data.get("output_duration")
+        if output_duration is None:
+            print(
+               "OUTPUT DURATION NOT PROVIDED BY REPLICATE",
+               flush=True
+            )
 
         print(
             "REPLICATE PROVIDER USAGE:",
