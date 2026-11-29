@@ -354,26 +354,48 @@ def replicate_generate(
             detail="Replicate image generation failed."
     )
         
+
 @app.post("/replicate/edit")
 async def replicate_edit(
-    prompt: str,
-    image_url: str,
-    quality: str,
-    confirmed_credits: int,
+    prompt: str = Form(...),
+    quality: str = Form(...),
+    confirmed_credits: int = Form(...),
+    image: UploadFile = File(...),
     current_user: dict = Depends(thomas_ai.get_authenticated_user)
 ):
+    prompt = prompt.strip()
+    quality = quality.lower().strip()
+
+    # VALIDATE PROMPT
+    if not prompt or len(prompt) > 1000:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid editing prompt."
+        )
+
+    # VALIDATE QUALITY
     if quality not in REPLICATE_PRICES:
         raise HTTPException(
             status_code=400,
             detail="Invalid quality."
         )
 
-    if not prompt.strip() or len(prompt) > 1000:
+    # VALIDATE IMAGE
+    if not image.content_type or not image.content_type.startswith("image/"):
         raise HTTPException(
             status_code=400,
-            detail="Invalid editing prompt."
+            detail="Please upload a valid image."
         )
 
+    image_data = await image.read()
+
+    if not image_data or len(image_data) > 10 * 1024 * 1024:
+        raise HTTPException(
+            status_code=413,
+            detail="Image must be between 1 byte and 10 MB."
+        )
+
+    # VALIDATE CUSTOMER CREDITS
     credits_required = {
         "low": 1,
         "medium": 4,
@@ -395,16 +417,18 @@ async def replicate_edit(
             detail="Insufficient credits."
         )
 
+    # RESERVE CUSTOMER CREDITS
     new_balance, reservation_id = thomas_ai.reserve_credits(
         current_user["user_id"],
         confirmed_credits,
         quality
     )
 
+    # RESERVE PROVIDER BUDGET
     estimated_cost = (
-    REPLICATE_PRICES[quality]
-    * REPLICATE_RESERVATION_MULTIPLIER
-        )
+        REPLICATE_PRICES[quality]
+        * REPLICATE_RESERVATION_MULTIPLIER
+    )
 
     if not thomas_ai.reserve_provider_budget(
         "replicate",
@@ -423,14 +447,34 @@ async def replicate_edit(
         )
 
     generation_succeeded = False
-    provider_cost_recorded = False
     replicate_failed = False
+    provider_request_started = False
+    timed_out = False
 
     try:
+
+        # UPLOAD ORIGINAL IMAGE TO CLOUDINARY
+        original_upload = thomas_ai.cloudinary.uploader.upload(
+            image_data,
+            folder="thomas_ai/originals",
+            resource_type="image"
+        )
+
+        original_image_url = original_upload.get("secure_url")
+
+        if not original_image_url:
+            raise RuntimeError(
+                "Cloudinary returned no original image URL."
+            )
+
+        # REPLICATE AUTHENTICATION
         headers = {
             "Authorization": f"Bearer {os.getenv('REPLICATE_API_TOKEN')}",
             "Content-Type": "application/json"
         }
+
+        # START REPLICATE GENERATION
+        provider_request_started = True
 
         response = requests.post(
             f"{REPLICATE_API_URL}/predictions",
@@ -438,7 +482,7 @@ async def replicate_edit(
             json={
                 "input": {
                     "prompt": prompt,
-                    "input_images": [image_url],
+                    "input_images": [original_image_url],
                     "quality": quality,
                     "aspect_ratio": "match_input_image",
                     "output_format": "png",
@@ -453,9 +497,11 @@ async def replicate_edit(
 
         prediction_id = prediction["id"]
 
+        # POLL REPLICATE
         deadline = time.time() + 240
 
         while time.time() < deadline:
+
             result = requests.get(
                 f"{REPLICATE_API_URL}/predictions/{prediction_id}",
                 headers=headers,
@@ -471,22 +517,23 @@ async def replicate_edit(
 
             if prediction["status"] in ("failed", "canceled"):
                 replicate_failed = True
+
                 raise RuntimeError(
-                "Replicate editing failed."
-               )
+                    "Replicate editing failed."
+                )
 
             time.sleep(2)
 
-        
         if not generation_succeeded:
-            raise HTTPException(
-              status_code=504,
-              detail="Replicate editing timed out. Provider cost requires reconciliation."
+            timed_out = True
+
+            raise TimeoutError(
+                "Replicate editing timed out."
             )
-        
-        
-        
+
+        # RECORD PROVIDER COST
         provider_cost = REPLICATE_PRICES[quality]
+
         accounting_recorded = thomas_ai.record_generation(
             current_user["user_id"],
             quality,
@@ -496,26 +543,28 @@ async def replicate_edit(
             provider_cost
         )
 
-        provider_cost_recorded = accounting_recorded
+        # GET GENERATED IMAGE
         output = prediction.get("output")
 
         if isinstance(output, list):
-            image_url = output[0] if output else None
+            edited_image_url = output[0] if output else None
         else:
-            image_url = output
+            edited_image_url = output
 
-        if not image_url:
+        if not edited_image_url:
             raise RuntimeError(
                 "Replicate returned no edited image."
             )
 
+        # DOWNLOAD GENERATED IMAGE
         image_response = requests.get(
-            image_url,
+            edited_image_url,
             timeout=90
         )
 
         image_response.raise_for_status()
 
+        # SAVE PERMANENT IMAGE TO CLOUDINARY
         upload = thomas_ai.cloudinary.uploader.upload(
             image_response.content,
             folder="thomas_ai/edited",
@@ -526,17 +575,16 @@ async def replicate_edit(
 
         if not permanent_url:
             raise RuntimeError(
-                "Cloudinary returned no image URL."
+                "Cloudinary returned no edited image URL."
             )
-        
 
+        # LOG RESULTS
         print(
             "REPLICATE EDIT ACCOUNTING:",
             accounting_recorded,
             flush=True
         )
 
-        
         print(
             "REPLICATE EDIT COMPLETED:",
             prediction_id,
@@ -558,48 +606,61 @@ async def replicate_edit(
             "remaining_credits": new_balance,
             "status": "success",
             "accounting_status": (
-    "recorded" if accounting_recorded else "pending"
+                "recorded" if accounting_recorded else "pending"
             )
         }
 
-
-    
     except Exception as error:
-        
-        print(
-        "REPLICATE EDIT ERROR:",
-        repr(error),
-        flush=True
-        )
-        
-        if replicate_failed:
-            try:
-                
-                thomas_ai.release_provider_budget(
-                reservation_id
-                )
-            except Exception as release_error:
-                
-                print(
-                "EDIT RELEASE ERROR:",
-                repr(release_error),
-                flush=True
-                )
 
-        try:
-            thomas_ai.refund_credits(
-            current_user["user_id"],
-            reservation_id,
-            quality
-            )
-        except Exception as refund_error:
-            print(
-            "EDIT REFUND ERROR:",
-            repr(refund_error),
+        print(
+            "REPLICATE EDIT ERROR:",
+            repr(error),
             flush=True
         )
+
+        # RELEASE ONLY WHEN PROVIDER WAS NOT CONTACTED
+        # OR REPLICATE EXPLICITLY FAILED.
+        if not provider_request_started or replicate_failed:
+
+            try:
+                thomas_ai.release_provider_budget(
+                    reservation_id
+                )
+
+            except Exception as release_error:
+
+                print(
+                    "EDIT RELEASE ERROR:",
+                    repr(release_error),
+                    flush=True
+                )
+
+        # REFUND CUSTOMER CREDITS
+        try:
+            thomas_ai.refund_credits(
+                current_user["user_id"],
+                reservation_id,
+                quality
+            )
+
+        except Exception as refund_error:
+
+            print(
+                "EDIT REFUND ERROR:",
+                repr(refund_error),
+                flush=True
+            )
+
+        if timed_out:
+            raise HTTPException(
+                status_code=504,
+                detail="Replicate editing timed out. Provider cost requires reconciliation."
+            )
 
         raise HTTPException(
             status_code=502,
             detail="Image editing failed."
         )
+
+
+
