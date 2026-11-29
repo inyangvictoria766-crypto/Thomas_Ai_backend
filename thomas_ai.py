@@ -3171,9 +3171,26 @@ def character_replacement_status(
     
     
     
+    
     if provider_status == "completed":
 
         if not saved_result_url:
+            output = data.get("output")
+
+            if isinstance(output, list):
+                result_video_url = output[0] if output else None
+            else:
+                result_video_url = output
+
+            if (
+                not isinstance(result_video_url, str)
+                or not result_video_url.startswith("https://")
+            ):
+                raise HTTPException(
+                    status_code=502,
+                    detail="Completed job has no valid video URL."
+                )
+
             cloudinary_result = cloudinary.uploader.upload(
                 result_video_url,
                 folder="thomas_ai/character_replacement/results",
@@ -3213,34 +3230,6 @@ def character_replacement_status(
                 "CHARACTER REPLACEMENT ACCOUNTING FAILED",
                 flush=True
             )
-
-        else:
-            result_video_url = saved_result_url
-            output_duration = None
-
-        output = data.get("output")
-
-        if isinstance(output, list):
-            result_video_url = (
-                output[0] if output else None
-            )
-        
-        else:
-            result_video_url = saved_result_url
-            output_duration = saved_output_duration
-
-        if not isinstance(result_video_url, str) or not result_video_url.startswith("https://"):
-            raise HTTPException(
-                status_code=502,
-                detail="Completed job has no valid video URL."
-            )
-
-    allowed_statuses = {
-        "queued",
-        "generating",
-        "completed",
-        "error"
-    }
 
     if provider_status not in allowed_statuses:
         raise HTTPException(
