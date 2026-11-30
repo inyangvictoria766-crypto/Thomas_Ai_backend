@@ -3232,11 +3232,7 @@ def character_replacement_status(
                 flush=True
             )
 
-    if provider_status not in allowed_statuses:
-        raise HTTPException(
-            status_code=502,
-            detail="Invalid provider job status."
-        )
+    
         
         
     
