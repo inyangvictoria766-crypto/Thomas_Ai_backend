@@ -4349,8 +4349,9 @@ def register_user():
             detail="Account registration failed."
         )
 
+
 # =====================================
-# PIXVERSE VIDEO GENERATION
+# REPLICATE WAN 2.2 TEXT-TO-VIDEO
 # =====================================
 
 @app.post("/generate-video")
@@ -4358,11 +4359,10 @@ def generate_video(data: dict):
 
     import os
     import json
-    import uuid
     import urllib.request
     import urllib.error
 
-    api_key = os.getenv("PIXVERSE_API_KEY")
+    api_key = os.getenv("REPLICATE_API_TOKEN")
 
     if not api_key:
         raise HTTPException(
@@ -4371,11 +4371,8 @@ def generate_video(data: dict):
         )
 
     prompt = data.get("prompt", "").strip()
-
-    duration = data.get("duration", 5)
-    quality = data.get("quality", "720p")
-    model = data.get("model", "v6")
     aspect_ratio = data.get("aspect_ratio", "16:9")
+    num_frames = data.get("num_frames", 81)
 
     if not prompt:
         raise HTTPException(
@@ -4389,50 +4386,40 @@ def generate_video(data: dict):
             detail="Prompt is too long."
         )
 
-    if duration not in range(1, 16):
+    if aspect_ratio not in ["16:9", "9:16"]:
         raise HTTPException(
             status_code=400,
-            detail="Duration must be between 1 and 15 seconds."
+            detail="Aspect ratio must be 16:9 or 9:16."
         )
 
-    if quality not in ["360p", "540p", "720p", "1080p"]:
+    if (
+        not isinstance(num_frames, int)
+        or isinstance(num_frames, bool)
+        or not 81 <= num_frames <= 121
+    ):
         raise HTTPException(
             status_code=400,
-            detail="Invalid video quality."
-        )
-
-    if model not in [
-        "v6-max", "c1", "v6", "v3.5", "v4",
-        "v4.5", "v5", "v5-fast", "v5.5", "v5.6"
-    ]:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid video model."
-        )
-
-    if aspect_ratio not in [
-        "16:9", "9:16", "4:3", "3:4",
-        "1:1", "2:3", "3:2", "21:9"
-    ]:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid aspect ratio."
+            detail="Frames must be between 81 and 121."
         )
 
     payload = {
-        "model": model,
-        "prompt": prompt,
-        "duration": duration,
-        "quality": quality,
-        "aspect_ratio": aspect_ratio
+        "input": {
+            "prompt": prompt,
+            "go_fast": True,
+            "num_frames": num_frames,
+            "resolution": "480p",
+            "aspect_ratio": aspect_ratio,
+            "frames_per_second": 16,
+            "interpolate_output": True,
+            "optimize_prompt": False
+        }
     }
 
     request = urllib.request.Request(
-        "https://app-api.pixverse.ai/openapi/v2/video/text/generate",
+        "https://api.replicate.com/v1/models/wan-video/wan-2.2-t2v-fast/predictions",
         data=json.dumps(payload).encode("utf-8"),
         headers={
-            "API-KEY": api_key,
-            "Ai-trace-id": str(uuid.uuid4()),
+            "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json"
         },
         method="POST"
@@ -4449,27 +4436,18 @@ def generate_video(data: dict):
                 response.read().decode("utf-8")
             )
 
-        if result.get("ErrCode") != 0:
-            raise HTTPException(
-                status_code=502,
-                detail=result.get(
-                    "ErrMsg",
-                    "PixVerse rejected the request."
-                )
-            )
-
-        video_id = result.get("Resp", {}).get("video_id")
+        video_id = result.get("id")
 
         if not video_id:
             raise HTTPException(
                 status_code=502,
-                detail="PixVerse did not return a video ID."
+                detail="Replicate did not return a prediction ID."
             )
 
         return {
             "status": "processing",
             "video_id": video_id,
-            "credits": result.get("Resp", {}).get("credits")
+            "prediction_id": video_id
         }
 
     except HTTPException:
@@ -4478,7 +4456,7 @@ def generate_video(data: dict):
     except urllib.error.HTTPError as error:
 
         print(
-            "PIXVERSE GENERATION ERROR:",
+            "REPLICATE VIDEO ERROR:",
             error.code,
             error.read().decode("utf-8", errors="replace"),
             flush=True
@@ -4486,7 +4464,7 @@ def generate_video(data: dict):
 
         raise HTTPException(
             status_code=502,
-            detail="PixVerse video generation request failed."
+            detail="Replicate video generation request failed."
         )
 
     except Exception as error:
@@ -4501,7 +4479,7 @@ def generate_video(data: dict):
             status_code=502,
             detail="Could not connect to video generation service."
         )
-
+        
 @app.get("/video-status/{video_id}")
 def get_video_status(video_id: str):
 
