@@ -4518,7 +4518,7 @@ def get_video_status(
 
         with connection.cursor() as cur:
             cur.execute("""
-                SELECT reservation_id
+                SELECT reservation_id, quality
                 FROM generation_history
                 WHERE provider_request_id = %s
                   AND user_id = %s::uuid
