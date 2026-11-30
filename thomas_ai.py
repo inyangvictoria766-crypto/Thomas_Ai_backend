@@ -3282,7 +3282,13 @@ def character_replacement_status(
     finally:
         connection.close()
 
-    return data
+    return {
+    "generation_id": generation_id,
+    "status": provider_status,
+    "video": {
+        "url": result_video_url
+    } if provider_status == "completed" else None
+}
 
 def get_cloudflare_editing_cost(width, height):
     connection = psycopg2.connect(
