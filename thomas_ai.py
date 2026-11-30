@@ -1511,9 +1511,11 @@ def record_generation(
 
                     cursor.execute("""
                         UPDATE generation_history
+                        
                         SET
-                            provider_cost_usd = %s,
-                            accounting_status = 'recorded'
+                        status = 'success',
+                        provider_cost_usd = %s,
+                        accounting_status = 'recorded'
                         WHERE reservation_id = %s;
                     """, (cost, reservation_id))
 
