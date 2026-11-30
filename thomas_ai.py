@@ -2934,21 +2934,18 @@ def character_replacement(
     
 
     # Pricing is not yet verified.
+    
     from decimal import Decimal
 
-    
-    estimated_provider_cost = Decimal(str(duration)) * Decimal("0.02")
-
-    if estimated_provider_cost is None:
-        refund_credits(
-            current_user["user_id"],
-            reservation_id,
-            "character_replacement"
-        )
+    if duration is None or duration <= 0:
         raise HTTPException(
-            status_code=503,
-            detail="Character replacement pricing is not configured."
+            status_code=400,
+            detail="Invalid video duration."
         )
+
+    estimated_provider_cost = (
+        Decimal(str(duration)) * Decimal("0.02")
+    )
 
     try:
         budget_reserved = reserve_provider_budget(
