@@ -46,6 +46,7 @@ CREDIT_COSTS = {
 }
 
 VIDEO_CREDIT_COST = 4
+REPLICATE_VIDEO_ACTUAL_COST_USD = "0.05"
 
 REPLICATE_VIDEO_ESTIMATED_COST = 0.05
 VIDEO_MODEL = "wan-video/wan-2.2-i2v-fast"
@@ -4601,6 +4602,22 @@ def get_video_status(
                         """, (video_id, user["user_id"]))
             finally:
                 connection.close()
+            
+            accounting_ok = record_generation(
+                user_id=user["user_id"],
+                quality=job[1],
+                provider="replicate",
+                reservation_id=job[0],
+                model=VIDEO_MODEL,
+                provider_cost_usd=REPLICATE_VIDEO_ACTUAL_COST_USD
+            )
+
+            if not accounting_ok:
+                print(
+                    "VIDEO ACCOUNTING PENDING:",
+                    video_id,
+                    flush=True
+                )
 
         elif replicate_status in ("failed", "canceled"):
             reservation_id = failed_job[0]
