@@ -4490,27 +4490,67 @@ def generate_video(data: dict):
 # REPLICATE VIDEO STATUS
 # =====================================
 
-@app.get("/video-status/{video_id}")
-def get_video_status(video_id: str):
 
+@app.get("/video-status/{video_id}")
+def get_video_status(
+    video_id: str,
+    user: dict = Depends(get_authenticated_user)
+):
     import os
     import json
     import urllib.request
     import urllib.error
     import urllib.parse
 
-    api_key = os.getenv("REPLICATE_API_TOKEN")
-
-    if not api_key:
-        raise HTTPException(
-            status_code=500,
-            detail="Video service is not configured."
-        )
-
     if not video_id or len(video_id) > 150:
         raise HTTPException(
             status_code=400,
             detail="Invalid video ID."
+        )
+
+    # Verify that this prediction belongs to the authenticated user.
+    connection = None
+    try:
+        connection = psycopg2.connect(os.getenv("DATABASE_URL"))
+
+        with connection.cursor() as cur:
+            cur.execute("""
+                SELECT reservation_id
+                FROM generation_history
+                WHERE provider_request_id = %s
+                  AND user_id = %s::uuid
+                  AND provider = 'replicate'
+                LIMIT 1
+            """, (video_id, user["user_id"]))
+
+            job = cur.fetchone()
+
+        if not job:
+            raise HTTPException(
+                status_code=404,
+                detail="Video job not found."
+            )
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+        print("VIDEO OWNERSHIP CHECK ERROR:", repr(error), flush=True)
+        raise HTTPException(
+            status_code=503,
+            detail="Could not verify video ownership."
+        )
+
+    finally:
+        if connection:
+            connection.close()
+
+    api_key = os.getenv("REPLICATE_API_TOKEN")
+
+    if not api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Video service is not configured."
         )
 
     url = (
@@ -4528,15 +4568,8 @@ def get_video_status(video_id: str):
     )
 
     try:
-
-        with urllib.request.urlopen(
-            request,
-            timeout=30
-        ) as response:
-
-            result = json.loads(
-                response.read().decode("utf-8")
-            )
+        with urllib.request.urlopen(request, timeout=30) as response:
+            result = json.loads(response.read().decode("utf-8"))
 
         replicate_status = result.get("status")
 
@@ -4548,18 +4581,13 @@ def get_video_status(video_id: str):
             "canceled": "error"
         }
 
-        status = status_mapping.get(
-            replicate_status,
-            "processing"
-        )
+        status = status_mapping.get(replicate_status, "processing")
 
         output = result.get("output")
-
         video_url = None
 
         if isinstance(output, str):
             video_url = output
-
         elif isinstance(output, list) and output:
             video_url = output[0]
 
@@ -4575,44 +4603,26 @@ def get_video_status(video_id: str):
         }
 
     except urllib.error.HTTPError as error:
-
-        print(
-            "REPLICATE STATUS HTTP ERROR:",
-            error.code,
-            error.read().decode("utf-8", errors="replace"),
-            flush=True
-        )
-
+        print("REPLICATE STATUS HTTP ERROR:", error.code, flush=True)
         raise HTTPException(
             status_code=502,
             detail="Replicate status request failed."
         )
 
     except urllib.error.URLError as error:
-
-        print(
-            "REPLICATE STATUS CONNECTION ERROR:",
-            repr(error.reason),
-            flush=True
-        )
-
+        print("REPLICATE STATUS CONNECTION ERROR:", repr(error.reason), flush=True)
         raise HTTPException(
             status_code=502,
             detail="Could not connect to Replicate."
         )
 
     except Exception as error:
-
-        print(
-            "VIDEO STATUS ERROR:",
-            repr(error),
-            flush=True
-        )
-
+        print("VIDEO STATUS ERROR:", repr(error), flush=True)
         raise HTTPException(
             status_code=502,
             detail="Could not retrieve video status."
-    )
+        )
+        
 
 @app.post("/generate-image-video")
 def generate_image_video(
