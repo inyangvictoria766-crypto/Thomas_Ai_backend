@@ -68,8 +68,8 @@ class CharacterStatusTests(unittest.TestCase):
             user
         )
 
-        self.assertEqual(result["status"], "succeeded")
-
+        
+        self.assertEqual(result["status"], "completed")
         mock_upload.assert_called_once()
 
         mock_record.assert_called_once()
@@ -219,7 +219,7 @@ class CharacterStatusTests(unittest.TestCase):
                 user
             )
 
-            self.assertEqual(result["status"], "succeeded")
+            self.assertEqual(result["status"], "completed")
 
         mock_upload.assert_not_called()
         self.assertEqual(mock_record.call_count, 2)
