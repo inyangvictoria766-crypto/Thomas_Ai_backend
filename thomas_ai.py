@@ -45,6 +45,11 @@ CREDIT_COSTS = {
     "high": 10
 }
 
+VIDEO_CREDIT_COST = 4
+
+REPLICATE_VIDEO_ESTIMATED_COST = 0.05
+VIDEO_MODEL = "wan-video/wan-2.2-i2v-fast"
+
 OPENAI_MAX_IMAGE_RESERVATION_USD = Decimal("0.15")
 
 REPLICATE_BILLING_MODE = os.getenv(
@@ -4607,6 +4612,246 @@ def get_video_status(video_id: str):
             status_code=502,
             detail="Could not retrieve video status."
     )
+
+@app.post("/generate-image-video")
+def generate_image_video(
+    data: dict,
+    user: dict = Depends(get_authenticated_user)
+):
+    import os
+    import json
+    import urllib.request
+    import urllib.error
+    from urllib.parse import urlparse
+
+    # Do not allow free generation while pricing is unset.
+    if VIDEO_CREDIT_COST <= 0:
+        raise HTTPException(
+            status_code=503,
+            detail="Video generation pricing is not configured."
+        )
+
+    api_key = os.getenv("REPLICATE_API_TOKEN")
+    if not api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Video provider is unavailable."
+        )
+
+    prompt = data.get("prompt", "").strip()
+    image_url = data.get("image_url", "").strip()
+
+    if not prompt or len(prompt) > 5000:
+        raise HTTPException(
+            status_code=400,
+            detail="Enter a valid video prompt."
+        )
+
+    # Accept images uploaded through your Cloudinary upload endpoint.
+    parsed_url = urlparse(image_url)
+    if (
+        parsed_url.scheme != "https"
+        or parsed_url.hostname != "res.cloudinary.com"
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Please upload a valid image first."
+        )
+
+    num_frames = data.get("num_frames", 81)
+    if (
+        isinstance(num_frames, bool)
+        or not isinstance(num_frames, int)
+        or not 81 <= num_frames <= 121
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid video frame count."
+        )
+
+    user_id = user["user_id"]
+    quality = "standard"
+
+    # 1. Reserve customer credits.
+    new_balance, reservation_id = reserve_credits(
+        user_id,
+        VIDEO_CREDIT_COST,
+        quality,
+        generation_type="video"
+    )
+
+    # 2. Reserve provider budget.
+    provider_reserved = reserve_provider_budget(
+        "replicate",
+        reservation_id,
+        REPLICATE_VIDEO_ESTIMATED_COST
+    )
+
+    if not provider_reserved:
+        refund_credits(
+            user_id, reservation_id, quality,
+            generation_type="video"
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Video provider budget is unavailable."
+        )
+
+    # 3. Save the job before submitting it.
+    connection = None
+    try:
+        connection = psycopg2.connect(os.getenv("DATABASE_URL"))
+        with connection:
+            with connection.cursor() as cur:
+                cur.execute("""
+                    INSERT INTO generation_history (
+                        user_id, quality, provider, status,
+                        reservation_id, model, accounting_status
+                    )
+                    VALUES (
+                        %s, %s, 'replicate', 'processing',
+                        %s::uuid, %s, 'pending'
+                    )
+                """, (
+                    user_id,
+                    quality,
+                    reservation_id,
+                    VIDEO_MODEL
+                ))
+    except Exception as error:
+        print("VIDEO JOB INSERT ERROR:", repr(error), flush=True)
+
+        refund_credits(
+            user_id, reservation_id, quality,
+            generation_type="video"
+        )
+        release_provider_budget(reservation_id)
+
+        raise HTTPException(
+            status_code=503,
+            detail="Could not create video job."
+        )
+    finally:
+        if connection:
+            connection.close()
+
+    # 4. Submit the image-to-video prediction.
+    payload = {
+        "input": {
+            "image": image_url,
+            "prompt": prompt,
+            "go_fast": True,
+            "num_frames": num_frames,
+            "resolution": "480p",
+            "sample_shift": 12,
+            "frames_per_second": 16,
+            "interpolate_output": False
+        }
+    }
+
+    request = urllib.request.Request(
+        "https://api.replicate.com/v1/models/"
+        + VIDEO_MODEL
+        + "/predictions",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json"
+        },
+        method="POST"
+    )
+
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            result = json.loads(response.read().decode("utf-8"))
+
+        prediction_id = result.get("id")
+        if not prediction_id:
+            raise ValueError("Replicate returned no prediction ID.")
+
+    except urllib.error.HTTPError as error:
+        print(
+            "REPLICATE VIDEO SUBMISSION ERROR:",
+            error.code,
+            error.read().decode("utf-8", errors="replace"),
+            flush=True
+        )
+
+        connection = psycopg2.connect(os.getenv("DATABASE_URL"))
+        try:
+            with connection:
+                with connection.cursor() as cur:
+                    cur.execute("""
+                        UPDATE generation_history
+                        SET status = 'failed'
+                        WHERE reservation_id = %s::uuid
+                    """, (reservation_id,))
+        finally:
+            connection.close()
+
+        refund_credits(
+            user_id, reservation_id, quality,
+            generation_type="video"
+        )
+        release_provider_budget(reservation_id)
+
+        raise HTTPException(
+            status_code=502,
+            detail="Video submission failed."
+        )
+
+    except Exception as error:
+        # The request may have reached Replicate even if the response
+        # was lost. Keep reservations for reconciliation; do not refund.
+        print(
+            "VIDEO SUBMISSION RESULT UNKNOWN:",
+            repr(error),
+            "RESERVATION:",
+            reservation_id,
+            flush=True
+        )
+
+        raise HTTPException(
+            status_code=503,
+            detail="Submission status is uncertain. Please contact support."
+        )
+
+    # 5. Save Replicate's prediction ID for status polling.
+    try:
+        connection = psycopg2.connect(os.getenv("DATABASE_URL"))
+        try:
+            with connection:
+                with connection.cursor() as cur:
+                    cur.execute("""
+                        UPDATE generation_history
+                        SET provider_request_id = %s
+                        WHERE reservation_id = %s::uuid
+                    """, (prediction_id, reservation_id))
+        finally:
+            connection.close()
+
+    except Exception as error:
+        # Do not refund a job that Replicate may already be generating.
+        print(
+            "VIDEO PREDICTION ID SAVE ERROR:",
+            repr(error),
+            "PREDICTION:",
+            prediction_id,
+            flush=True
+        )
+
+        raise HTTPException(
+            status_code=503,
+            detail="Video submitted, but job tracking needs reconciliation."
+        )
+
+    return {
+        "status": "processing",
+        "video_id": prediction_id,
+        "reservation_id": reservation_id,
+        "credits": new_balance
+        }
+        
         
 
 
