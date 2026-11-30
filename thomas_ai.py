@@ -1221,7 +1221,7 @@ def reserve_credits(user_id, amount, quality, generation_type="image"):
             user_id,
             -amount,
             "generation_reservation",
-            f"{quality} image generation",
+            f"Failed {quality} {generation_type} generation",
             reservation_id
         ))
 
@@ -1287,7 +1287,7 @@ def refund_credits(user_id, reservation_id, quality, generation_type="image"):
             DO NOTHING
             RETURNING amount;
         """, (
-            f"Failed {quality} image generation",
+            f"Failed {quality} {generation_type} generation",
             user_id,
             reservation_id
         ))
