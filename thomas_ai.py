@@ -2800,6 +2800,7 @@ def validate_character_video_duration(duration):
 
     return duration
     
+
 def get_cloudinary_video(public_id):
     import os
     import cloudinary
@@ -2813,12 +2814,8 @@ def get_cloudinary_video(public_id):
 
     resource = cloudinary.api.resource(
         public_id,
-        resource_type="video"
-    )
-    print(
-    "CLOUDINARY VIDEO RESOURCE:",
-    resource,
-    flush=True
+        resource_type="video",
+        media_metadata=True
     )
 
     duration = validate_character_video_duration(
@@ -2826,6 +2823,7 @@ def get_cloudinary_video(public_id):
     )
 
     return resource["secure_url"], duration
+
 
 
 
