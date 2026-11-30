@@ -4603,7 +4603,7 @@ def get_video_status(
                 connection.close()
 
         elif replicate_status in ("failed", "canceled"):
-            reservation_id = job[0]
+            reservation_id = failed_job[0]
             quality = job[1]
 
             connection = psycopg2.connect(os.getenv("DATABASE_URL"))
