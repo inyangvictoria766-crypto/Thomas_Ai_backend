@@ -83,6 +83,67 @@ class CharacterStatusTests(unittest.TestCase):
         self.assertEqual(update_args[3], 5)
 
         update_connection.commit.assert_called_once()
+    
+    @patch("thomas_ai.release_provider_budget")
+    @patch("thomas_ai.refund_credits")
+    @patch("thomas_ai.psycopg2.connect")
+    @patch("thomas_ai.get_character_replacement_status")
+    def test_failed_character_replacement(
+        self,
+        mock_status,
+        mock_connect,
+        mock_refund,
+        mock_release
+    ):
+
+        select_cursor = MagicMock()
+        select_cursor.fetchone.return_value = (
+            "generating",
+            "test-reservation-id",
+            5,
+            None,
+            {},
+            None
+        )
+
+        update_cursor = MagicMock()
+        update_cursor.rowcount = 1
+
+        select_connection = MagicMock()
+        select_connection.cursor.return_value = select_cursor
+
+        update_connection = MagicMock()
+        update_connection.cursor.return_value = update_cursor
+
+        mock_connect.side_effect = [
+            select_connection,
+            update_connection
+        ]
+
+        mock_status.return_value = {
+            "status": "failed"
+        }
+
+        user = {"user_id": "test-user-id"}
+
+        result = thomas_ai.character_replacement_status(
+            "test-generation-id",
+            user
+        )
+
+        self.assertEqual(result["status"], "failed")
+
+        mock_refund.assert_called_once_with(
+            "test-user-id",
+            "test-reservation-id",
+            "character_replacement"
+        )
+
+        mock_release.assert_called_once_with(
+            "test-reservation-id"
+        )
+
+        update_connection.commit.assert_called_once()
 
 
 if __name__ == "__main__":
