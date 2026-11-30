@@ -1164,7 +1164,7 @@ def get_account_status(
             
         
 
-def reserve_credits(user_id, amount, quality):
+def reserve_credits(user_id, amount, quality, generation_type="image"):
     connection = None
     reservation_id = str(uuid.uuid4())
 
@@ -1252,7 +1252,8 @@ def reserve_credits(user_id, amount, quality):
     finally:
         if connection:
             connection.close()
-def refund_credits(user_id, reservation_id, quality):
+            
+def refund_credits(user_id, reservation_id, quality, generation_type="image"):
     connection = None
 
     try:
