@@ -2815,6 +2815,11 @@ def get_cloudinary_video(public_id):
         public_id,
         resource_type="video"
     )
+    print(
+    "CLOUDINARY VIDEO RESOURCE:",
+    resource,
+    flush=True
+    )
 
     duration = validate_character_video_duration(
         resource.get("duration")
