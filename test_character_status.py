@@ -132,7 +132,7 @@ class CharacterStatusTests(unittest.TestCase):
             user
         )
 
-        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["status"], "error")
 
         mock_refund.assert_called_once_with(
             "test-user-id",
@@ -264,7 +264,7 @@ class CharacterStatusTests(unittest.TestCase):
                 user
             )
 
-            self.assertEqual(result["status"], "failed")
+            self.assertEqual(result["status"], "error")
 
         self.assertEqual(mock_refund.call_count, 2)
         self.assertEqual(mock_release.call_count, 2)
