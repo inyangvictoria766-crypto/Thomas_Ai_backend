@@ -4479,17 +4479,21 @@ def generate_video(data: dict):
             status_code=502,
             detail="Could not connect to video generation service."
         )
-        
+
+# =====================================
+# REPLICATE VIDEO STATUS
+# =====================================
+
 @app.get("/video-status/{video_id}")
 def get_video_status(video_id: str):
 
     import os
     import json
-    import uuid
     import urllib.request
     import urllib.error
+    import urllib.parse
 
-    api_key = os.getenv("PIXVERSE_API_KEY")
+    api_key = os.getenv("REPLICATE_API_TOKEN")
 
     if not api_key:
         raise HTTPException(
@@ -4503,24 +4507,22 @@ def get_video_status(video_id: str):
             detail="Invalid video ID."
         )
 
-    trace_id = str(uuid.uuid4())
-
     url = (
-        "https://app-api.pixverse.ai/openapi/v2/video/result/"
+        "https://api.replicate.com/v1/predictions/"
         + urllib.parse.quote(video_id, safe="")
     )
 
     request = urllib.request.Request(
         url,
         headers={
-            "API-KEY": api_key,
-            "Ai-trace-id": trace_id,
-            "Accept-Language": "en"
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json"
         },
         method="GET"
     )
 
     try:
+
         with urllib.request.urlopen(
             request,
             timeout=30
@@ -4530,24 +4532,46 @@ def get_video_status(video_id: str):
                 response.read().decode("utf-8")
             )
 
-        if result.get("ErrCode") != 0:
-            raise HTTPException(
-                status_code=502,
-                detail=result.get(
-                    "ErrMsg",
-                    "Could not retrieve video status."
-                )
+        replicate_status = result.get("status")
+
+        status_mapping = {
+            "starting": "processing",
+            "processing": "processing",
+            "succeeded": "completed",
+            "failed": "error",
+            "canceled": "error"
+        }
+
+        status = status_mapping.get(
+            replicate_status,
+            "processing"
+        )
+
+        output = result.get("output")
+
+        video_url = None
+
+        if isinstance(output, str):
+            video_url = output
+
+        elif isinstance(output, list) and output:
+            video_url = output[0]
+
+        return {
+            "status": status,
+            "video_id": result.get("id"),
+            "video_url": video_url,
+            "error": (
+                str(result.get("error"))
+                if result.get("error")
+                else None
             )
-
-        return result
-
-    except HTTPException:
-        raise
+        }
 
     except urllib.error.HTTPError as error:
 
         print(
-            "PIXVERSE STATUS HTTP ERROR:",
+            "REPLICATE STATUS HTTP ERROR:",
             error.code,
             error.read().decode("utf-8", errors="replace"),
             flush=True
@@ -4555,20 +4579,20 @@ def get_video_status(video_id: str):
 
         raise HTTPException(
             status_code=502,
-            detail="PixVerse status request failed."
+            detail="Replicate status request failed."
         )
 
     except urllib.error.URLError as error:
 
         print(
-            "PIXVERSE STATUS CONNECTION ERROR:",
+            "REPLICATE STATUS CONNECTION ERROR:",
             repr(error.reason),
             flush=True
         )
 
         raise HTTPException(
             status_code=502,
-            detail="Could not connect to PixVerse."
+            detail="Could not connect to Replicate."
         )
 
     except Exception as error:
@@ -4582,8 +4606,9 @@ def get_video_status(video_id: str):
         raise HTTPException(
             status_code=502,
             detail="Could not retrieve video status."
-        )
+    )
         
+
 
 
 # =====================================
