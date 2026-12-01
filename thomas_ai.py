@@ -4620,7 +4620,9 @@ def get_video_status(
                 )
 
         
+        
         elif replicate_status in ("failed", "canceled"):
+            
             quality = job[1]
 
             connection = psycopg2.connect(os.getenv("DATABASE_URL"))
@@ -4642,32 +4644,7 @@ def get_video_status(
 
             if failed_job:
                 reservation_id = failed_job[0]
-                refund_credits(
-                    user["user_id"],
-                    reservation_id,
-                    quality,
-                    generation_type="video"
-                )
-                release_provider_budget(reservation_id)
 
-            connection = psycopg2.connect(os.getenv("DATABASE_URL"))
-            try:
-                with connection:
-                    with connection.cursor() as cur:
-                        cur.execute("""
-                            UPDATE generation_history
-                            SET status = 'failed'
-                            WHERE provider_request_id = %s
-                              AND user_id = %s::uuid
-                              AND status = 'processing'
-                            RETURNING reservation_id
-                        """, (video_id, user["user_id"]))
-
-                        failed_job = cur.fetchone()
-            finally:
-                connection.close()
-
-            if failed_job:
                 refund_credits(
                     user["user_id"],
                     reservation_id,
@@ -4676,10 +4653,6 @@ def get_video_status(
                 )
 
                 release_provider_budget(reservation_id)
-                
-    
-
-        output = result.get("output")
         video_url = None
 
         if isinstance(output, str):
