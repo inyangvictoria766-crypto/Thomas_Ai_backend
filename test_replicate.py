@@ -286,6 +286,55 @@ class ReplicateTests(unittest.TestCase):
             "standard",
             generation_type="video"
             )
+    
+    def test_video_status_failed_refunds_credits(self):
+        user = {"user_id": "test-user"}
+        reservation_id = "12345678-1234-1234-1234-123456789012"
+
+        mock_connection = MagicMock()
+        mock_cursor = mock_connection.cursor.return_value.__enter__.return_value
+        mock_cursor.fetchone.side_effect = [
+            (reservation_id, "standard"),
+            (reservation_id,)
+        ]
+
+        mock_response = MagicMock()
+        mock_response.read.return_value = json.dumps({
+            "id": "test-video-id",
+            "status": "failed",
+            "error": "Generation failed"
+        }).encode("utf-8")
+
+        with patch.dict(
+            "os.environ",
+            {"REPLICATE_API_TOKEN": "test-token"}
+        ), patch.object(
+            thomas_ai.psycopg2,
+            "connect",
+            return_value=mock_connection
+        ), patch.object(
+            urllib.request,
+            "urlopen"
+        ) as mock_urlopen, patch.object(
+            thomas_ai,
+            "refund_credits"
+        ) as refund, patch.object(
+            thomas_ai,
+            "release_provider_budget"
+        ) as release:
+
+            mock_urlopen.return_value.__enter__.return_value = mock_response
+
+            result = thomas_ai.get_video_status("test-video-id", user)
+
+        self.assertEqual(result["status"], "error")
+        refund.assert_called_once_with(
+            "test-user",
+            reservation_id,
+            "standard",
+            generation_type="video"
+        )
+        release.assert_called_once_with(reservation_id)
         
     def test_credit_confirmation_required(self):
 
