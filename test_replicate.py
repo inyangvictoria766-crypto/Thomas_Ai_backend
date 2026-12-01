@@ -253,6 +253,9 @@ class ReplicateTests(unittest.TestCase):
             thomas_ai,
             "VIDEO_CREDIT_COST",
             5
+        ), patch.dict(
+            "os.environ",
+            {"REPLICATE_API_TOKEN": "test-token"}
         ), patch.object(
             thomas_ai,
             "reserve_credits",
