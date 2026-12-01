@@ -243,6 +243,46 @@ class ReplicateTests(unittest.TestCase):
         reserve_credits.assert_called_once()
         reserve_budget.assert_called_once()
         mock_urlopen.assert_called_once()
+    
+    def test_image_video_provider_budget_failure_refunds(self):
+        
+        user = {"user_id": "test-user"}
+        reservation_id = "12345678-1234-1234-1234-123456789012"
+
+        with patch.object(
+            thomas_ai,
+            "VIDEO_CREDIT_COST",
+            5
+        ), patch.object(
+            thomas_ai,
+            "reserve_credits",
+            return_value=(95, reservation_id)
+        ) as reserve_credits, patch.object(
+            thomas_ai,
+            "reserve_provider_budget",
+            return_value=False
+        ), patch.object(
+            thomas_ai,
+            "refund_credits"
+        ) as refund_credits:
+
+            with self.assertRaises(HTTPException) as context:
+                thomas_ai.generate_image_video(
+                    {
+                        "prompt": "A car driving through a city",
+                        "image_url": "https://res.cloudinary.com/test/image.jpg"
+                    },
+                    user
+                )
+
+        self.assertEqual(context.exception.status_code, 503)
+        reserve_credits.assert_called_once()
+        refund_credits.assert_called_once_with(
+            "test-user",
+            reservation_id,
+            "standard",
+            generation_type="video"
+            )
         
     def test_credit_confirmation_required(self):
 
