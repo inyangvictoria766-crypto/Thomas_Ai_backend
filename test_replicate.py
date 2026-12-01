@@ -293,10 +293,10 @@ class ReplicateTests(unittest.TestCase):
 
         mock_connection = MagicMock()
         mock_cursor = mock_connection.cursor.return_value.__enter__.return_value
-        mock_cursor.fetchone.side_effect = [
-            (reservation_id, "standard"),
-            (reservation_id,)
-        ]
+        mock_cursor.fetchone.return_value = (
+            reservation_id,
+            "standard"
+        )
 
         mock_response = MagicMock()
         mock_response.read.return_value = json.dumps({
