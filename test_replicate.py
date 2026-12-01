@@ -107,6 +107,26 @@ class ReplicateTests(unittest.TestCase):
                 reserve_credits.assert_called_once()
                 reserve_budget.assert_called_once()
                 record_generation.assert_called_once()
+    
+    def test_image_video_rejects_unconfigured_pricing(self):
+        
+        user = {"user_id": "test-user"}
+
+        with patch.object(thomas_ai, "VIDEO_CREDIT_COST", 0):
+            with self.assertRaises(HTTPException) as context:
+                thomas_ai.generate_image_video(
+                    {
+                        "prompt": "A car driving through a city",
+                        "image_url": "https://res.cloudinary.com/test/image.jpg"
+                    },
+                    user
+                )
+
+        self.assertEqual(context.exception.status_code, 503)
+        self.assertEqual(
+            context.exception.detail,
+            "Video generation pricing is not configured."
+                )
 
     def test_budget_unavailable_refunds_customer(self):
 
