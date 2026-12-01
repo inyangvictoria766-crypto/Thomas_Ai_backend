@@ -6,7 +6,10 @@ from fastapi import HTTPException
 
 import thomas_ai
 import replicate_routes
-
+from unittest.mock import MagicMock
+import json
+import urllib.request
+    
 
 class FakeResponse:
     def __init__(self, data=None, content=b"fake-image-data"):
@@ -180,6 +183,67 @@ class ReplicateTests(unittest.TestCase):
 
         self.assertEqual(context.exception.status_code, 404)
         self.assertEqual(context.exception.detail, "Video job not found.")
+    
+    def test_image_video_submission_success(self):
+        
+        user = {"user_id": "test-user"}
+
+        reservation_id = "12345678-1234-1234-1234-123456789012"
+
+        mock_response = MagicMock()
+        mock_response.read.return_value = json.dumps({
+            "id": "test-video-id"
+        }).encode("utf-8")
+
+        mock_connection = MagicMock()
+
+        with patch.object(
+            thomas_ai,
+            "VIDEO_CREDIT_COST",
+            5
+        ), patch.dict(
+            "os.environ",
+            {
+                "REPLICATE_API_TOKEN": "test-token",
+                "DATABASE_URL": "test-database"
+            }
+        ), patch.object(
+            thomas_ai,
+            "reserve_credits",
+            return_value=(95, reservation_id)
+        ) as reserve_credits, patch.object(
+            thomas_ai,
+            "reserve_provider_budget",
+            return_value=True
+        ) as reserve_budget, patch.object(
+            thomas_ai.psycopg2,
+            "connect",
+            return_value=mock_connection
+        ), patch.object(
+            urllib.request,
+            "urlopen"
+        ) as mock_urlopen:
+
+            mock_urlopen.return_value.__enter__.return_value = mock_response
+
+            result = thomas_ai.generate_image_video(
+                {
+                    "prompt": "A car driving through a city",
+                    "image_url": "https://res.cloudinary.com/test/image.jpg",
+                    "num_frames": 81
+                },
+                user
+            )
+
+        self.assertEqual(result["status"], "processing")
+        self.assertEqual(result["video_id"], "test-video-id")
+        self.assertEqual(result["reservation_id"], reservation_id)
+        self.assertEqual(result["credits"], 95)
+
+        reserve_credits.assert_called_once()
+        reserve_budget.assert_called_once()
+        mock_urlopen.assert_called_once()
+        
     def test_credit_confirmation_required(self):
 
         request = thomas_ai.ImageRequest(
