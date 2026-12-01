@@ -162,6 +162,24 @@ class ReplicateTests(unittest.TestCase):
         self.assertEqual(error.exception.status_code, 503)
         refund.assert_called_once()
 
+    
+    def test_video_status_rejects_unknown_job(self):
+        
+        user = {"user_id": "test-user"}
+
+        connection = unittest.mock.MagicMock()
+        connection.cursor.return_value.__enter__.return_value.fetchone.return_value = None
+
+        with patch.object(
+            thomas_ai.psycopg2,
+            "connect",
+            return_value=connection
+        ):
+            with self.assertRaises(HTTPException) as context:
+                thomas_ai.get_video_status("unknown-video", user)
+
+        self.assertEqual(context.exception.status_code, 404)
+        self.assertEqual(context.exception.detail, "Video job not found.")
     def test_credit_confirmation_required(self):
 
         request = thomas_ai.ImageRequest(
@@ -187,7 +205,7 @@ class ReplicateTests(unittest.TestCase):
 
         self.assertEqual(error.exception.status_code, 409)
         reserve_credits.assert_not_called()
-
+    
 
 if __name__ == "__main__":
     unittest.main()
