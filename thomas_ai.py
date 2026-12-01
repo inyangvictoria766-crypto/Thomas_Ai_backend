@@ -1663,12 +1663,28 @@ def record_generation(
 
                     existing = cursor.fetchone()
 
+                                 
                     if (
                         existing is not None
                         and existing[0] == "settled"
                         and existing[1] == cost_minor
                     ):
+                        cursor.execute("""
+                            UPDATE generation_history
+                            SET
+                                status = 'success',
+                                provider_cost_usd = %s,
+                                accounting_status = 'recorded'
+                            WHERE reservation_id = %s
+                        """, (cost, reservation_id))
+
+                        print(
+                            "GENERATION ACCOUNTING RECOVERED",
+                            flush=True
+                        )
+
                         return True
+                        
 
                     raise ValueError(
                         "Provider reservation could not be settled."
