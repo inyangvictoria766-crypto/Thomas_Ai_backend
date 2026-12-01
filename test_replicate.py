@@ -335,6 +335,59 @@ class ReplicateTests(unittest.TestCase):
             generation_type="video"
         )
         release.assert_called_once_with(reservation_id)
+    
+    def test_video_status_repeated_completion_accounting(self):
+        user = {"user_id": "test-user"}
+        reservation_id = "12345678-1234-1234-1234-123456789012"
+
+        connections = [MagicMock() for _ in range(4)]
+
+        for connection in connections:
+            cursor = connection.cursor.return_value.__enter__.return_value
+            cursor.fetchone.return_value = (
+                reservation_id,
+                "standard"
+            )
+
+        mock_response = MagicMock()
+        mock_response.read.return_value = json.dumps({
+            "id": "test-video-id",
+            "status": "succeeded",
+            "output": "https://example.com/video.mp4",
+            "metrics": {"predict_time": 12}
+        }).encode("utf-8")
+
+        with patch.dict(
+            "os.environ",
+            {"REPLICATE_API_TOKEN": "test-token"}
+        ), patch.object(
+            thomas_ai.psycopg2,
+            "connect",
+            side_effect=connections
+        ), patch.object(
+            urllib.request,
+            "urlopen"
+        ) as mock_urlopen, patch.object(
+            thomas_ai,
+            "record_generation",
+            return_value=True
+        ) as record_generation:
+
+            mock_urlopen.return_value.__enter__.return_value = mock_response
+
+            for _ in range(2):
+                result = thomas_ai.get_video_status(
+                    "test-video-id",
+                    user
+                )
+
+                self.assertEqual(result["status"], "completed")
+                self.assertEqual(
+                    result["video_url"],
+                    "https://example.com/video.mp4"
+                )
+
+        self.assertEqual(record_generation.call_count, 2)
         
     def test_credit_confirmation_required(self):
 
