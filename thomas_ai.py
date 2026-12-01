@@ -4648,7 +4648,8 @@ def get_video_status(
 
             release_provider_budget(reservation_id)
         
-
+        output = result.get("output")
+        video_url = None
         if isinstance(output, str):
             video_url = output
         elif isinstance(output, list) and output:
