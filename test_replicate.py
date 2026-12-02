@@ -345,9 +345,10 @@ class ReplicateTests(unittest.TestCase):
         for connection in connections:
             cursor = connection.cursor.return_value.__enter__.return_value
             cursor.fetchone.return_value = (
-                reservation_id,
-                "standard"
-            )
+                    reservation_id,
+                    "standard",
+                   "wan-video/wan-2.2-t2v-fast"
+                   )
 
         mock_response = MagicMock()
         mock_response.read.return_value = json.dumps({
