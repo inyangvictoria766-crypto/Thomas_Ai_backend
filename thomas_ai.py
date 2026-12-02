@@ -4736,7 +4736,7 @@ def get_video_status(
                 quality=job[1],
                 provider="replicate",
                 reservation_id=job[0],
-                model=VIDEO_MODEL,
+                model=job[2],
                 provider_cost_usd=REPLICATE_VIDEO_ACTUAL_COST_USD
             )
 
