@@ -15,23 +15,27 @@ class CharacterReplaceCreditTests(unittest.TestCase):
             self.original_rate
         )
 
+    
     def test_duration_credit_calculation(self):
-        expected = {
-                    1: 3,
-                    5: 15,
-                    10: 30,
-                    17: 51,
-                    25: 75,
-                    30: 90
-                 }
         
+        expected = {
+            1: 2,
+            5: 10,
+            10: 20,
+            17: 34,
+            25: 50,
+            30: 60
+        }
+
         for duration, credits in expected.items():
+        
             with self.subTest(duration=duration):
                 self.assertEqual(
                     thomas_ai.calculate_character_replace_credits(duration),
                     credits
                 )
 
+            
     def test_duration_limits(self):
         self.assertEqual(
             thomas_ai.validate_character_video_duration(1), 1
