@@ -663,79 +663,857 @@ async def replicate_edit(
             status_code=502,
             detail="Image editing failed."
         )
+
+
+
+
+
 # ==========================================
-# THOMAS AI — AUDIO/VIDEO GENERATION SETTINGS
+# THOMAS AI — GENERIC REPLICATE VIDEO SYSTEM
 # ==========================================
 
-VIDEO_MODEL = "YOUR_MODEL_OWNER/YOUR_MODEL_NAME"
+import os
+import math
+import uuid
+import requests
+import psycopg2
+import cloudinary.uploader
 
-# PLACEHOLDER: Replace with the chosen model's actual USD cost per second.
+from decimal import Decimal, ROUND_CEILING
+from pydantic import BaseModel
+from fastapi import HTTPException, Depends
+
+
+# ==========================================
+# MODEL CONFIGURATION
+# ==========================================
+
+VIDEO_MODEL = "OWNER/MODEL_NAME"
+
+# Replace with the chosen model's actual USD cost per second.
 VIDEO_PRICE_PER_SECOND_USD = Decimal("0.01")
 
 VIDEO_SUPPORTED_DURATIONS = (5, 10, 15)
 VIDEO_RESOLUTION = "480p"
+
 VIDEO_PROVIDER = "replicate"
 VIDEO_CLOUDINARY_FOLDER = "thomas_ai/audio_video"
-VIDEO_MAX_GENERATION_SECONDS = 600
+
+VIDEO_RESERVATION_MULTIPLIER = Decimal("1.10")
+
+VIDEO_USD_TO_NGN_RATE = Decimal("1500")
+VIDEO_PROVIDER_ALLOWANCE_NGN_PER_CREDIT = Decimal("20")
 
 
 # ==========================================
-# AUDIO/VIDEO GENERATION REQUEST
+# REQUEST FORMAT
 # ==========================================
-
-from pydantic import BaseModel
-
 
 class AudioVideoRequest(BaseModel):
     prompt: str
     duration: int
     aspect_ratio: str = "16:9"
-    quality: str = "standard"
-    
+
+
 # ==========================================
 # MODEL INPUT ADAPTER
 # ==========================================
 
-def build_audio_video_input(request: AudioVideoRequest):
+def build_audio_video_input(data: AudioVideoRequest):
+
     return {
-        "prompt": request.prompt,
-        "duration": request.duration,
+        "prompt": data.prompt,
+        "duration": data.duration,
         "resolution": VIDEO_RESOLUTION,
-        "aspect_ratio": request.aspect_ratio,
-        "mode": "cost"
+        "aspect_ratio": data.aspect_ratio
     }
 
+
 # ==========================================
-# AUDIO/VIDEO VALIDATION & PRICING
+# VALIDATION AND PRICING
 # ==========================================
 
-def validate_audio_video_request(request: AudioVideoRequest):
+def validate_audio_video_request(data):
 
-    if not request.prompt or not request.prompt.strip():
+    if not data.prompt or not data.prompt.strip():
         raise HTTPException(
             status_code=400,
             detail="Prompt is required."
         )
 
-    if request.duration not in VIDEO_SUPPORTED_DURATIONS:
+    if len(data.prompt) > 5000:
+        raise HTTPException(
+            status_code=400,
+            detail="Prompt is too long."
+        )
+
+    if data.duration not in VIDEO_SUPPORTED_DURATIONS:
         raise HTTPException(
             status_code=400,
             detail="Duration must be 5, 10, or 15 seconds."
         )
 
-    allowed_ratios = ("16:9", "9:16", "1:1")
-
-    if request.aspect_ratio not in allowed_ratios:
+    if data.aspect_ratio not in ("16:9", "9:16", "1:1"):
         raise HTTPException(
             status_code=400,
             detail="Unsupported aspect ratio."
         )
 
 
-def estimate_audio_video_cost(duration: int) -> Decimal:
+def estimate_audio_video_cost(duration):
 
     return (
         VIDEO_PRICE_PER_SECOND_USD
         * Decimal(str(duration))
     )
+
+
+def calculate_audio_video_credits(provider_cost):
+
+    naira_cost = (
+        provider_cost * VIDEO_USD_TO_NGN_RATE
+    )
+
+    credits = (
+        naira_cost / VIDEO_PROVIDER_ALLOWANCE_NGN_PER_CREDIT
+    ).to_integral_value(rounding=ROUND_CEILING)
+
+    return max(1, int(credits))
+
+
+# ==========================================
+# DATABASE
+# ==========================================
+
+def audio_video_db():
+
+    database_url = os.getenv("DATABASE_URL")
+
+    if not database_url:
+        raise RuntimeError("DATABASE_URL is missing.")
+
+    return psycopg2.connect(database_url)
+
+
+def ensure_audio_video_table():
+
+    connection = audio_video_db()
+
+    try:
+        with connection:
+            with connection.cursor() as cur:
+
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS
+                    replicate_audio_video_jobs (
+
+                        reservation_id UUID PRIMARY KEY,
+
+                        user_id UUID NOT NULL,
+
+                        provider_request_id TEXT UNIQUE,
+
+                        model TEXT NOT NULL,
+
+                        duration INTEGER NOT NULL,
+
+                        status TEXT NOT NULL DEFAULT 'processing',
+
+                        output_url TEXT,
+
+                        error TEXT,
+
+                        accounting_status TEXT
+                            NOT NULL DEFAULT 'pending',
+
+                        created_at TIMESTAMPTZ
+                            NOT NULL DEFAULT NOW(),
+
+                        updated_at TIMESTAMPTZ
+                            NOT NULL DEFAULT NOW()
+                    );
+                """)
+
+    finally:
+        connection.close()
+
+
+# ==========================================
+# DATABASE UPDATE HELPER
+# ==========================================
+
+def update_audio_video_job(
+    reservation_id,
+    status=None,
+    output_url=None,
+    error=None,
+    accounting_status=None
+):
+
+    connection = audio_video_db()
+
+    try:
+        with connection:
+            with connection.cursor() as cur:
+
+                cur.execute("""
+                    UPDATE replicate_audio_video_jobs
+
+                    SET
+                        status = COALESCE(%s, status),
+                        output_url = COALESCE(%s, output_url),
+                        error = %s,
+                        accounting_status =
+                            COALESCE(%s, accounting_status),
+                        updated_at = NOW()
+
+                    WHERE reservation_id = %s::uuid
+                """, (
+                    status,
+                    output_url,
+                    error,
+                    accounting_status,
+                    reservation_id
+                ))
+
+    finally:
+        connection.close()
+
+
+# ==========================================
+# VIDEO GENERATION ENDPOINT
+# ==========================================
+
+@app.post("/replicate/generate-audio-video")
+def generate_audio_video(
+    data: AudioVideoRequest,
+    current_user: dict = Depends(
+        thomas_ai.get_authenticated_user
+    )
+):
+
+    validate_audio_video_request(data)
+
+    if VIDEO_MODEL == "OWNER/MODEL_NAME":
+        raise HTTPException(
+            status_code=503,
+            detail="Video model has not been configured."
+        )
+
+    if VIDEO_PRICE_PER_SECOND_USD <= 0:
+        raise HTTPException(
+            status_code=503,
+            detail="Video pricing is not configured."
+        )
+
+    api_key = os.getenv("REPLICATE_API_TOKEN")
+
+    if not api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Replicate is not configured."
+        )
+
+    ensure_audio_video_table()
+
+    user_id = current_user["user_id"]
+    quality = "standard"
+
+    provider_cost = estimate_audio_video_cost(
+        data.duration
+    )
+
+    provider_reservation = (
+        provider_cost * VIDEO_RESERVATION_MULTIPLIER
+    )
+
+    credits_used = calculate_audio_video_credits(
+        provider_reservation
+    )
+
+    # 1. Reserve customer credits.
+
+    new_balance, reservation_id = (
+        thomas_ai.reserve_credits(
+            user_id,
+            credits_used,
+            quality,
+            generation_type="video"
+        )
+    )
+
+    # 2. Reserve provider budget.
+
+    try:
+        provider_reserved = (
+            thomas_ai.reserve_provider_budget(
+                VIDEO_PROVIDER,
+                reservation_id,
+                provider_reservation
+            )
+        )
+
+    except Exception as error:
+
+        print(
+            "AUDIO VIDEO BUDGET ERROR:",
+            repr(error),
+            flush=True
+        )
+
+        thomas_ai.refund_credits(
+            user_id,
+            reservation_id,
+            quality,
+            generation_type="video"
+        )
+
+        raise HTTPException(
+            status_code=503,
+            detail="Could not reserve provider budget."
+        )
+
+    if not provider_reserved:
+
+        thomas_ai.refund_credits(
+            user_id,
+            reservation_id,
+            quality,
+            generation_type="video"
+        )
+
+        raise HTTPException(
+            status_code=503,
+            detail="Video provider budget is unavailable."
+        )
+
+    # 3. Create database records.
+
+    connection = audio_video_db()
+
+    try:
+        with connection:
+            with connection.cursor() as cur:
+
+                cur.execute("""
+                    INSERT INTO generation_history (
+                        user_id,
+                        quality,
+                        provider,
+                        status,
+                        reservation_id,
+                        model,
+                        provider_cost_usd,
+                        accounting_status
+                    )
+                    VALUES (
+                        %s, %s, %s, 'processing',
+                        %s::uuid, %s, %s, 'pending'
+                    )
+                """, (
+                    user_id,
+                    quality,
+                    VIDEO_PROVIDER,
+                    reservation_id,
+                    VIDEO_MODEL,
+                    provider_cost
+                ))
+
+                cur.execute("""
+                    INSERT INTO replicate_audio_video_jobs (
+                        reservation_id,
+                        user_id,
+                        model,
+                        duration,
+                        status
+                    )
+                    VALUES (
+                        %s::uuid, %s::uuid, %s, %s, 'processing'
+                    )
+                """, (
+                    reservation_id,
+                    user_id,
+                    VIDEO_MODEL,
+                    data.duration
+                ))
+
+    except Exception as error:
+
+        print(
+            "AUDIO VIDEO JOB INSERT ERROR:",
+            repr(error),
+            flush=True
+        )
+
+        thomas_ai.refund_credits(
+            user_id,
+            reservation_id,
+            quality,
+            generation_type="video"
+        )
+
+        thomas_ai.release_provider_budget(
+            reservation_id
+        )
+
+        raise HTTPException(
+            status_code=503,
+            detail="Could not create video job."
+        )
+
+    finally:
+        connection.close()
+
+    # 4. Submit prediction.
+
+    endpoint = (
+        f"{REPLICATE_API_URL}/models/"
+        f"{VIDEO_MODEL}/predictions"
+    )
+
+    payload = {
+        "input": build_audio_video_input(data)
+    }
+
+    try:
+
+        response = requests.post(
+            endpoint,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json"
+            },
+            json=payload,
+            timeout=60
+        )
+
+        if response.status_code >= 500:
+
+            raise HTTPException(
+                status_code=503,
+                detail="Provider submission is uncertain."
+            )
+
+        if response.status_code >= 400:
+
+            update_audio_video_job(
+                reservation_id,
+                status="failed",
+                error="Provider rejected submission."
+            )
+
+            connection = audio_video_db()
+
+            try:
+                with connection:
+                    with connection.cursor() as cur:
+                        cur.execute("""
+                            UPDATE generation_history
+                            SET status = 'failed'
+                            WHERE reservation_id = %s::uuid
+                        """, (reservation_id,))
+            finally:
+                connection.close()
+
+            thomas_ai.refund_credits(
+                user_id,
+                reservation_id,
+                quality,
+                generation_type="video"
+            )
+
+            thomas_ai.release_provider_budget(
+                reservation_id
+            )
+
+            raise HTTPException(
+                status_code=502,
+                detail="Video submission was rejected."
+            )
+
+        prediction = response.json()
+
+        prediction_id = prediction.get("id")
+
+        if not prediction_id:
+            raise ValueError(
+                "Replicate returned no prediction ID."
+            )
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+
+        print(
+            "AUDIO VIDEO SUBMISSION UNCERTAIN:",
+            repr(error),
+            "RESERVATION:",
+            reservation_id,
+            flush=True
+        )
+
+        raise HTTPException(
+            status_code=503,
+            detail="Submission status is uncertain. Contact support if it does not appear."
+        )
+
+    # 5. Save prediction ID.
+
+    connection = audio_video_db()
+
+    try:
+        with connection:
+            with connection.cursor() as cur:
+
+                cur.execute("""
+                    UPDATE replicate_audio_video_jobs
+                    SET provider_request_id = %s,
+                        updated_at = NOW()
+                    WHERE reservation_id = %s::uuid
+                """, (
+                    prediction_id,
+                    reservation_id
+                ))
+
+                cur.execute("""
+                    UPDATE generation_history
+                    SET provider_request_id = %s
+                    WHERE reservation_id = %s::uuid
+                """, (
+                    prediction_id,
+                    reservation_id
+                ))
+
+    except Exception as error:
+
+        print(
+            "AUDIO VIDEO ID SAVE ERROR:",
+            repr(error),
+            prediction_id,
+            flush=True
+        )
+
+        raise HTTPException(
+            status_code=503,
+            detail="Video submitted. Job tracking needs reconciliation."
+        )
+
+    finally:
+        connection.close()
+
+    return {
+        "status": "processing",
+        "video_id": prediction_id,
+        "reservation_id": reservation_id,
+        "duration": data.duration,
+        "credits_used": credits_used,
+        "remaining_credits": new_balance,
+        "model": VIDEO_MODEL
+    }
+
+
+# ==========================================
+# VIDEO STATUS ENDPOINT
+# ==========================================
+
+@app.get("/replicate/audio-video-status/{video_id}")
+def get_audio_video_status(
+    video_id: str,
+    current_user: dict = Depends(
+        thomas_ai.get_authenticated_user
+    )
+):
+
+    if not video_id or len(video_id) > 150:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid video ID."
+        )
+
+    ensure_audio_video_table()
+
+    # 1. Verify job ownership.
+
+    connection = audio_video_db()
+
+    try:
+        with connection.cursor() as cur:
+
+            cur.execute("""
+                SELECT
+                    reservation_id,
+                    duration,
+                    status,
+                    output_url,
+                    model,
+                    accounting_status
+                FROM replicate_audio_video_jobs
+
+                WHERE provider_request_id = %s
+                  AND user_id = %s::uuid
+
+                LIMIT 1
+            """, (
+                video_id,
+                current_user["user_id"]
+            ))
+
+            job = cur.fetchone()
+
+    finally:
+        connection.close()
+
+    if not job:
+        raise HTTPException(
+            status_code=404,
+            detail="Video job not found."
+        )
+
+    reservation_id = str(job[0])
+    duration = job[1]
+    local_status = job[2]
+    saved_url = job[3]
+    model = job[4]
+
+    # 2. Return already completed jobs.
+
+    if local_status == "completed":
+
+        return {
+            "status": "completed",
+            "video_id": video_id,
+            "video_url": saved_url,
+            "accounting_status": job[5]
+        }
+
+    if local_status == "failed":
+
+        return {
+            "status": "error",
+            "video_id": video_id,
+            "error": "Video generation failed."
+        }
+
+    api_key = os.getenv("REPLICATE_API_TOKEN")
+
+    if not api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Replicate is not configured."
+        )
+
+    # 3. Retrieve provider status.
+
+    try:
+
+        response = requests.get(
+            f"{REPLICATE_API_URL}/predictions/{video_id}",
+            headers={
+                "Authorization": f"Bearer {api_key}"
+            },
+            timeout=30
+        )
+
+        response.raise_for_status()
+
+        prediction = response.json()
+
+    except requests.RequestException as error:
+
+        print(
+            "AUDIO VIDEO STATUS ERROR:",
+            repr(error),
+            flush=True
+        )
+
+        raise HTTPException(
+            status_code=502,
+            detail="Could not retrieve video status."
+        )
+
+    provider_status = prediction.get("status")
+
+    # 4. Still processing.
+
+    if provider_status in ("starting", "processing"):
+
+        return {
+            "status": "processing",
+            "video_id": video_id
+        }
+
+    # 5. Confirmed provider failure.
+
+    if provider_status in ("failed", "canceled"):
+
+        connection = audio_video_db()
+
+        try:
+            with connection:
+                with connection.cursor() as cur:
+
+                    cur.execute("""
+                        UPDATE replicate_audio_video_jobs
+                        SET status = 'failed',
+                            error = %s,
+                            updated_at = NOW()
+                        WHERE reservation_id = %s::uuid
+                          AND status = 'processing'
+                    """, (
+                        str(prediction.get("error") or "Provider failed."),
+                        reservation_id
+                    ))
+
+                    changed = cur.rowcount
+
+                    cur.execute("""
+                        UPDATE generation_history
+                        SET status = 'failed'
+                        WHERE reservation_id = %s::uuid
+                          AND status = 'processing'
+                    """, (reservation_id,))
+
+        finally:
+            connection.close()
+
+        if changed:
+
+            thomas_ai.refund_credits(
+                current_user["user_id"],
+                reservation_id,
+                "standard",
+                generation_type="video"
+            )
+
+            thomas_ai.release_provider_budget(
+                reservation_id
+            )
+
+        return {
+            "status": "error",
+            "video_id": video_id,
+            "error": str(prediction.get("error") or "Generation failed.")
+        }
+
+    # 6. Provider completed.
+
+    if provider_status != "succeeded":
+
+        return {
+            "status": "processing",
+            "video_id": video_id
+        }
+
+    output = prediction.get("output")
+
+    if isinstance(output, str):
+        video_url = output
+
+    elif isinstance(output, list) and output:
+        video_url = output[0]
+
+    else:
+        raise HTTPException(
+            status_code=502,
+            detail="Provider completed without a usable video URL."
+        )
+
+    # 7. Upload video to Cloudinary.
+
+    try:
+
+        uploaded = cloudinary.uploader.upload(
+            video_url,
+            resource_type="video",
+            folder=VIDEO_CLOUDINARY_FOLDER
+        )
+
+        permanent_url = uploaded.get("secure_url")
+
+        if not permanent_url:
+            raise ValueError(
+                "Cloudinary returned no permanent URL."
+            )
+
+    except Exception as error:
+
+        print(
+            "AUDIO VIDEO CLOUDINARY ERROR:",
+            repr(error),
+            flush=True
+        )
+
+        # Do not refund: the provider already generated the video.
+        raise HTTPException(
+            status_code=503,
+            detail="Video generated, but permanent storage needs retry."
+        )
+
+    # 8. Save completed video.
+
+    connection = audio_video_db()
+
+    try:
+        with connection:
+            with connection.cursor() as cur:
+
+                cur.execute("""
+                    UPDATE replicate_audio_video_jobs
+                    SET status = 'completed',
+                        output_url = %s,
+                        updated_at = NOW()
+                    WHERE reservation_id = %s::uuid
+                      AND status = 'processing'
+                """, (
+                    permanent_url,
+                    reservation_id
+                ))
+
+                cur.execute("""
+                    UPDATE generation_history
+                    SET status = 'success'
+                    WHERE reservation_id = %s::uuid
+                      AND status = 'processing'
+                """, (reservation_id,))
+
+    finally:
+        connection.close()
+
+    # 9. Settle provider cost and record generation.
+
+    actual_cost = estimate_audio_video_cost(duration)
+
+    accounting_ok = thomas_ai.record_generation(
+        user_id=current_user["user_id"],
+        quality="standard",
+        provider=VIDEO_PROVIDER,
+        reservation_id=reservation_id,
+        model=model,
+        provider_cost_usd=actual_cost
+    )
+
+    if accounting_ok:
+
+        update_audio_video_job(
+            reservation_id,
+            accounting_status="recorded"
+        )
+
+    else:
+
+        print(
+            "AUDIO VIDEO ACCOUNTING PENDING:",
+            video_id,
+            flush=True
+        )
+
+    return {
+        "status": "completed",
+        "video_id": video_id,
+        "video_url": permanent_url,
+        "accounting_status": (
+            "recorded" if accounting_ok else "pending"
+        )
+    }
 
