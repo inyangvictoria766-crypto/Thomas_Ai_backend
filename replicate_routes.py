@@ -1278,14 +1278,35 @@ def get_audio_video_status(
 
     # 2. Return already completed jobs.
 
+    
     if local_status == "completed":
 
-        return {
-            "status": "completed",
-            "video_id": video_id,
-            "video_url": saved_url,
-            "accounting_status": job[5]
-        }
+    if job[5] != "recorded":
+
+        accounting_ok = thomas_ai.record_generation(
+            user_id=current_user["user_id"],
+            quality="standard",
+            provider=VIDEO_PROVIDER,
+            reservation_id=reservation_id,
+            model=model,
+            provider_cost_usd=estimate_audio_video_cost(duration)
+        )
+
+        if accounting_ok:
+            update_audio_video_job(
+                reservation_id,
+                accounting_status="recorded"
+            )
+
+    return {
+        "status": "completed",
+        "video_id": video_id,
+        "video_url": saved_url,
+        "accounting_status": (
+            "recorded" if job[5] == "recorded" or accounting_ok
+            else "pending"
+        )
+    }
 
     if local_status == "failed":
 
