@@ -663,6 +663,20 @@ async def replicate_edit(
             status_code=502,
             detail="Image editing failed."
         )
+# ==========================================
+# THOMAS AI — AUDIO/VIDEO GENERATION SETTINGS
+# ==========================================
+
+VIDEO_MODEL = "YOUR_MODEL_OWNER/YOUR_MODEL_NAME"
+
+# PLACEHOLDER: Replace with the chosen model's actual USD cost per second.
+VIDEO_PRICE_PER_SECOND_USD = Decimal("0.01")
+
+VIDEO_SUPPORTED_DURATIONS = (5, 10, 15)
+VIDEO_RESOLUTION = "480p"
+VIDEO_PROVIDER = "replicate"
+VIDEO_CLOUDINARY_FOLDER = "thomas_ai/audio_video"
+VIDEO_MAX_GENERATION_SECONDS = 600
 
 
 
