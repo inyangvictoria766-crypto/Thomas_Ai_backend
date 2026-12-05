@@ -691,6 +691,17 @@ class AudioVideoRequest(BaseModel):
     duration: int
     aspect_ratio: str = "16:9"
     quality: str = "standard"
+    
+# ==========================================
+# MODEL INPUT ADAPTER
+# ==========================================
 
-
+def build_audio_video_input(request: AudioVideoRequest):
+    return {
+        "prompt": request.prompt,
+        "duration": request.duration,
+        "resolution": VIDEO_RESOLUTION,
+        "aspect_ratio": request.aspect_ratio,
+        "mode": "cost"
+    }
 
