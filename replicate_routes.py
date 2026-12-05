@@ -808,30 +808,28 @@ def ensure_audio_video_table():
                     replicate_audio_video_jobs (
 
                         reservation_id UUID PRIMARY KEY,
-
                         user_id UUID NOT NULL,
-
                         provider_request_id TEXT UNIQUE,
-
                         model TEXT NOT NULL,
-
                         duration INTEGER NOT NULL,
-
                         status TEXT NOT NULL DEFAULT 'processing',
-
                         output_url TEXT,
-
                         error TEXT,
-
                         accounting_status TEXT
                             NOT NULL DEFAULT 'pending',
-
                         created_at TIMESTAMPTZ
                             NOT NULL DEFAULT NOW(),
-
                         updated_at TIMESTAMPTZ
                             NOT NULL DEFAULT NOW()
                     );
+                """)
+
+                # ADD THIS IMMEDIATELY AFTER THE CREATE TABLE
+                cur.execute("""
+                    CREATE INDEX IF NOT EXISTS
+                    idx_replicate_audio_video_user
+                    ON replicate_audio_video_jobs
+                    (user_id, created_at DESC);
                 """)
 
     finally:
