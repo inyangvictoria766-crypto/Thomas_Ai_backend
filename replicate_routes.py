@@ -679,4 +679,18 @@ VIDEO_CLOUDINARY_FOLDER = "thomas_ai/audio_video"
 VIDEO_MAX_GENERATION_SECONDS = 600
 
 
+# ==========================================
+# AUDIO/VIDEO GENERATION REQUEST
+# ==========================================
+
+from pydantic import BaseModel
+
+
+class AudioVideoRequest(BaseModel):
+    prompt: str
+    duration: int
+    aspect_ratio: str = "16:9"
+    quality: str = "standard"
+
+
 
