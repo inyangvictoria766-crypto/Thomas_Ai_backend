@@ -705,3 +705,37 @@ def build_audio_video_input(request: AudioVideoRequest):
         "mode": "cost"
     }
 
+# ==========================================
+# AUDIO/VIDEO VALIDATION & PRICING
+# ==========================================
+
+def validate_audio_video_request(request: AudioVideoRequest):
+
+    if not request.prompt or not request.prompt.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Prompt is required."
+        )
+
+    if request.duration not in VIDEO_SUPPORTED_DURATIONS:
+        raise HTTPException(
+            status_code=400,
+            detail="Duration must be 5, 10, or 15 seconds."
+        )
+
+    allowed_ratios = ("16:9", "9:16", "1:1")
+
+    if request.aspect_ratio not in allowed_ratios:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported aspect ratio."
+        )
+
+
+def estimate_audio_video_cost(duration: int) -> Decimal:
+
+    return (
+        VIDEO_PRICE_PER_SECOND_USD
+        * Decimal(str(duration))
+    )
+
