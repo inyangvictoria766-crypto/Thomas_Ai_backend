@@ -279,10 +279,14 @@ class ReplicateTests(unittest.TestCase):
             replicate_routes.thomas_ai,
             "reserve_credits",
             return_value=(95, reservation_id)
+        
         ), patch.object(
             replicate_routes.thomas_ai,
             "reserve_provider_budget",
             return_value=False
+        ), patch.object(
+            replicate_routes,
+            "ensure_audio_video_table"
         ), patch.object(
             replicate_routes.thomas_ai,
             "refund_credits"
