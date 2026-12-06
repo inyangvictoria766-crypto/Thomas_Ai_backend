@@ -713,6 +713,13 @@ class AudioVideoRequest(BaseModel):
     prompt: str
     duration: int
     aspect_ratio: str = "16:9"
+    
+#================================
+class ImageVideoRequest(BaseModel):
+    prompt: str
+    image_url: str
+    duration: int
+    aspect_ratio: str = "16:9"
 
 
 # ==========================================
@@ -723,6 +730,17 @@ def build_audio_video_input(data: AudioVideoRequest):
 
     return {
         "prompt": data.prompt,
+        "duration": data.duration,
+        "resolution": VIDEO_RESOLUTION,
+        "aspect_ratio": data.aspect_ratio
+    }
+
+#======={{{{{{===========
+def build_image_video_input(data: ImageVideoRequest):
+
+    return {
+        "prompt": data.prompt,
+        "image": data.image_url,
         "duration": data.duration,
         "resolution": VIDEO_RESOLUTION,
         "aspect_ratio": data.aspect_ratio
