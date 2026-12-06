@@ -252,6 +252,55 @@ class ReplicateTests(unittest.TestCase):
         reserve_credits.assert_called_once()
         reserve_budget.assert_called_once()
         mock_post.assert_called_once()
+
+    
+    def test_audio_video_budget_failure_refunds(self):
+
+        from types import SimpleNamespace
+
+        user = {
+            "user_id": "12345678-1234-1234-1234-123456789012"
+        }
+
+        reservation_id = "12345678-1234-1234-1234-123456789012"
+
+        with patch.object(
+            replicate_routes,
+            "VIDEO_MODEL",
+            "test-owner/test-model"
+        ), patch.object(
+            replicate_routes,
+            "VIDEO_PRICE_PER_SECOND_USD",
+            replicate_routes.Decimal("0.01")
+        ), patch.dict(
+            "os.environ",
+            {"REPLICATE_API_TOKEN": "test-token"}
+        ), patch.object(
+            replicate_routes.thomas_ai,
+            "reserve_credits",
+            return_value=(95, reservation_id)
+        ), patch.object(
+            replicate_routes.thomas_ai,
+            "reserve_provider_budget",
+            return_value=False
+        ), patch.object(
+            replicate_routes.thomas_ai,
+            "refund_credits"
+        ) as refund:
+
+            with self.assertRaises(HTTPException) as context:
+                replicate_routes.submit_audio_video_job(
+                    SimpleNamespace(
+                        prompt="A car driving through a city",
+                        duration=5
+                    ),
+                    user,
+                    lambda data: None,
+                    lambda data: {"prompt": data.prompt}
+                )
+
+        self.assertEqual(context.exception.status_code, 503)
+        refund.assert_called_once()
     
     def test_image_video_provider_budget_failure_refunds(self):
         
