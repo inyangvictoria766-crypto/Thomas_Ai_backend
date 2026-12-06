@@ -1407,6 +1407,7 @@ def get_audio_video_status(
             connection.close()
 
         
+        
         if changed:
 
             refund_result = thomas_ai.refund_credits(
@@ -1416,13 +1417,22 @@ def get_audio_video_status(
                 generation_type="video"
             )
 
-            
-            if refund_result is not False or refund_already_exists:
-                connection = audio_video_db()
+            connection = audio_video_db()
 
-                try:
-                    with connection:
-                        with connection.cursor() as cur:
+            try:
+                with connection:
+                    with connection.cursor() as cur:
+
+                        cur.execute("""
+                            SELECT 1
+                            FROM credit_transactions
+                            WHERE reservation_id = %s::uuid
+                              AND transaction_type = 'generation_refund'
+                        """, (reservation_id,))
+
+                        refund_already_exists = cur.fetchone() is not None
+
+                        if refund_result is not False or refund_already_exists:
                             cur.execute("""
                                 UPDATE replicate_audio_video_jobs
                                 SET refund_status = 'recorded',
@@ -1430,12 +1440,10 @@ def get_audio_video_status(
                                 WHERE reservation_id = %s::uuid
                             """, (reservation_id,))
 
-                finally:
-                    connection.close()
+            finally:
+                connection.close()
 
-            thomas_ai.release_provider_budget(
-                reservation_id
-                            )
+            thomas_ai.release_provider_budget(reservation_id)
 
         return {
             "status": "error",
