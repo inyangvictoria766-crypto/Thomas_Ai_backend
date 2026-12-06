@@ -825,6 +825,13 @@ def ensure_audio_video_table():
                             NOT NULL DEFAULT NOW()
                     );
                 """)
+                
+                cur.execute("""
+                    ALTER TABLE replicate_audio_video_jobs
+                    ADD COLUMN IF NOT EXISTS refund_status TEXT
+                    NOT NULL DEFAULT 'not_required';
+                 """)
+                
 
                 # ADD THIS IMMEDIATELY AFTER THE CREATE TABLE
                 cur.execute("""
