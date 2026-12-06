@@ -764,6 +764,30 @@ def validate_audio_video_request(data):
             status_code=400,
             detail="Prompt is too long."
         )
+        
+#_____________&_&&__________
+def validate_image_video_request(data):
+
+    validate_audio_video_request(data)
+
+    if not data.image_url or not data.image_url.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="An image URL is required."
+        )
+
+    from urllib.parse import urlparse
+
+    parsed_url = urlparse(data.image_url)
+
+    if (
+        parsed_url.scheme != "https"
+        or parsed_url.hostname != "res.cloudinary.com"
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Only HTTPS Cloudinary image URLs are supported."
+        )
 
     if data.duration not in VIDEO_SUPPORTED_DURATIONS:
         raise HTTPException(
