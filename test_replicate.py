@@ -184,65 +184,74 @@ class ReplicateTests(unittest.TestCase):
         self.assertEqual(context.exception.status_code, 404)
         self.assertEqual(context.exception.detail, "Video job not found.")
     
-    def test_image_video_submission_success(self):
-        
-        user = {"user_id": "test-user"}
+    
+    def test_audio_video_submission_success(self):
+
+        from types import SimpleNamespace
+
+        user = {
+            "user_id": "12345678-1234-1234-1234-123456789012"
+        }
 
         reservation_id = "12345678-1234-1234-1234-123456789012"
 
         mock_response = MagicMock()
-        mock_response.read.return_value = json.dumps({
+        mock_response.status_code = 201
+        mock_response.json.return_value = {
             "id": "test-video-id"
-        }).encode("utf-8")
+        }
 
         mock_connection = MagicMock()
 
         with patch.object(
-            thomas_ai,
-            "VIDEO_CREDIT_COST",
-            5
+            replicate_routes,
+            "VIDEO_MODEL",
+            "test-owner/test-model"
+        ), patch.object(
+            replicate_routes,
+            "VIDEO_PRICE_PER_SECOND_USD",
+            replicate_routes.Decimal("0.01")
         ), patch.dict(
             "os.environ",
-            {
-                "REPLICATE_API_TOKEN": "test-token",
-                "DATABASE_URL": "test-database"
-            }
+            {"REPLICATE_API_TOKEN": "test-token"}
         ), patch.object(
-            thomas_ai,
+            replicate_routes.thomas_ai,
             "reserve_credits",
             return_value=(95, reservation_id)
         ) as reserve_credits, patch.object(
-            thomas_ai,
+            replicate_routes.thomas_ai,
             "reserve_provider_budget",
             return_value=True
         ) as reserve_budget, patch.object(
-            thomas_ai.psycopg2,
-            "connect",
+            replicate_routes,
+            "ensure_audio_video_table"
+        ), patch.object(
+            replicate_routes,
+            "audio_video_db",
             return_value=mock_connection
         ), patch.object(
-            urllib.request,
-            "urlopen"
-        ) as mock_urlopen:
+            replicate_routes.requests,
+            "post",
+            return_value=mock_response
+        ) as mock_post:
 
-            mock_urlopen.return_value.__enter__.return_value = mock_response
-
-            result = thomas_ai.generate_image_video(
-                {
-                    "prompt": "A car driving through a city",
-                    "image_url": "https://res.cloudinary.com/test/image.jpg",
-                    "num_frames": 81
-                },
-                user
+            result = replicate_routes.submit_audio_video_job(
+                SimpleNamespace(
+                    prompt="A car driving through a city",
+                    duration=5
+                ),
+                user,
+                lambda data: None,
+                lambda data: {"prompt": data.prompt}
             )
 
         self.assertEqual(result["status"], "processing")
         self.assertEqual(result["video_id"], "test-video-id")
         self.assertEqual(result["reservation_id"], reservation_id)
-        self.assertEqual(result["credits"], 95)
 
         reserve_credits.assert_called_once()
         reserve_budget.assert_called_once()
-        mock_urlopen.assert_called_once()
+        mock_post.assert_called_once()
     
     def test_image_video_provider_budget_failure_refunds(self):
         
