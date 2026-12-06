@@ -1416,7 +1416,8 @@ def get_audio_video_status(
                 generation_type="video"
             )
 
-            if refund_result is not False:
+            
+            if refund_result is not False or refund_already_exists:
                 connection = audio_video_db()
 
                 try:
