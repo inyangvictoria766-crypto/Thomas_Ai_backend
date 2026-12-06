@@ -817,6 +817,8 @@ def ensure_audio_video_table():
                         error TEXT,
                         accounting_status TEXT
                             NOT NULL DEFAULT 'pending',
+                        refund_status TEXT
+                            NOT NULL DEFAULT 'not_required',
                         created_at TIMESTAMPTZ
                             NOT NULL DEFAULT NOW(),
                         updated_at TIMESTAMPTZ
