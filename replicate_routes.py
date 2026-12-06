@@ -1624,8 +1624,10 @@ def get_audio_video_status(
         uploaded = cloudinary.uploader.upload(
             video_url,
             resource_type="video",
-            folder=VIDEO_CLOUDINARY_FOLDER
-        )
+            folder=VIDEO_CLOUDINARY_FOLDER,
+            public_id=reservation_id,
+            overwrite=True
+          )
 
         permanent_url = uploaded.get("secure_url")
 
