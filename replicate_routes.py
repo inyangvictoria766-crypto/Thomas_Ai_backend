@@ -1319,6 +1319,7 @@ def get_audio_video_status(
 
     
     if local_status == "failed":
+        thomas_ai.release_provider_budget(reservation_id)
 
         connection = audio_video_db()
 
@@ -1457,6 +1458,7 @@ def get_audio_video_status(
         
         
         if changed:
+            thomas_ai.release_provider_budget(reservation_id)
 
             refund_result = thomas_ai.refund_credits(
                 current_user["user_id"],
