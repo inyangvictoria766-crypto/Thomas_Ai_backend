@@ -692,10 +692,10 @@ from fastapi import HTTPException, Depends
 # MODEL CONFIGURATION
 # ==========================================
 
-VIDEO_MODEL = "OWNER/MODEL_NAME"
+VIDEO_MODEL = "alibaba/wan-3"
 
-# Replace with the chosen model's actual USD cost per second.
-VIDEO_PRICE_PER_SECOND_USD = Decimal("0.01")
+# WAN 3 pricing at 480p: $0.05 per second.
+VIDEO_PRICE_PER_SECOND_USD = Decimal("0.05")
 
 VIDEO_SUPPORTED_DURATIONS = (5, 10, 15)
 VIDEO_RESOLUTION = "480p"
@@ -707,7 +707,6 @@ VIDEO_RESERVATION_MULTIPLIER = Decimal("1.10")
 
 VIDEO_USD_TO_NGN_RATE = Decimal("1500")
 VIDEO_PROVIDER_ALLOWANCE_NGN_PER_CREDIT = Decimal("20")
-
 
 # ==========================================
 # REQUEST FORMAT
