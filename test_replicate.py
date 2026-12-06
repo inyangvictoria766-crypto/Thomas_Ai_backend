@@ -302,6 +302,74 @@ class ReplicateTests(unittest.TestCase):
         self.assertEqual(context.exception.status_code, 503)
         refund.assert_called_once()
     
+    def test_audio_video_provider_rejection_refunds(self):
+
+        from types import SimpleNamespace
+
+        user = {
+            "user_id": "12345678-1234-1234-1234-123456789012"
+        }
+
+        reservation_id = "12345678-1234-1234-1234-123456789012"
+
+        mock_connection = MagicMock()
+
+        mock_response = MagicMock()
+        mock_response.status_code = 422
+
+        with patch.object(
+            replicate_routes,
+            "VIDEO_MODEL",
+            "test-owner/test-model"
+        ), patch.object(
+            replicate_routes,
+            "VIDEO_PRICE_PER_SECOND_USD",
+            replicate_routes.Decimal("0.01")
+        ), patch.dict(
+            "os.environ",
+            {"REPLICATE_API_TOKEN": "test-token"}
+        ), patch.object(
+            replicate_routes.thomas_ai,
+            "reserve_credits",
+            return_value=(95, reservation_id)
+        ), patch.object(
+            replicate_routes.thomas_ai,
+            "reserve_provider_budget",
+            return_value=True
+        ), patch.object(
+            replicate_routes.thomas_ai,
+            "refund_credits"
+        ) as refund, patch.object(
+            replicate_routes.thomas_ai,
+            "release_provider_budget"
+        ) as release, patch.object(
+            replicate_routes,
+            "ensure_audio_video_table"
+        ), patch.object(
+            replicate_routes,
+            "audio_video_db",
+            return_value=mock_connection
+        ), patch.object(
+            replicate_routes.requests,
+            "post",
+            return_value=mock_response
+        ):
+
+            with self.assertRaises(HTTPException) as context:
+                replicate_routes.submit_audio_video_job(
+                    SimpleNamespace(
+                        prompt="A car driving through a city",
+                        duration=5
+                    ),
+                    user,
+                    lambda data: None,
+                    lambda data: {"prompt": data.prompt}
+                )
+
+        self.assertEqual(context.exception.status_code, 502)
+        refund.assert_called_once()
+        release.assert_called_once_with(reservation_id)
+    
     def test_image_video_provider_budget_failure_refunds(self):
         
         user = {"user_id": "test-user"}
