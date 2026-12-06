@@ -934,14 +934,15 @@ def update_audio_video_job(
 # ==========================================
 
 @app.post("/replicate/generate-audio-video")
-def generate_audio_video(
-    data: AudioVideoRequest,
-    current_user: dict = Depends(
-        thomas_ai.get_authenticated_user
-    )
+
+def submit_audio_video_job(
+    data,
+    current_user,
+    validator,
+    input_builder
 ):
 
-    validate_audio_video_request(data)
+    validator(data)
 
     if VIDEO_MODEL == "OWNER/MODEL_NAME":
         raise HTTPException(
@@ -1121,7 +1122,7 @@ def generate_audio_video(
     )
 
     payload = {
-        "input": build_audio_video_input(data)
+        "input": input_builder(data)
     }
 
     try:
@@ -1261,6 +1262,38 @@ def generate_audio_video(
         "model": VIDEO_MODEL
     }
 
+
+@app.post("/replicate/generate-audio-video")
+def generate_audio_video(
+    data: AudioVideoRequest,
+    current_user: dict = Depends(
+        thomas_ai.get_authenticated_user
+    )
+):
+
+    return submit_audio_video_job(
+        data,
+        current_user,
+        validate_audio_video_request,
+        build_audio_video_input
+    )
+
+
+@app.post("/replicate/generate-image-video")
+def generate_image_video(
+    data: ImageVideoRequest,
+    current_user: dict = Depends(
+        thomas_ai.get_authenticated_user
+    )
+):
+
+    return submit_audio_video_job(
+        data,
+        current_user,
+        validate_image_video_request,
+        build_image_video_input
+    )
+    
 
 # ==========================================
 # VIDEO STATUS ENDPOINT
