@@ -1469,6 +1469,14 @@ def get_audio_video_status(
 }
 
     # 3. Retrieve provider status.
+    
+    api_key = os.getenv("REPLICATE_API_TOKEN")
+
+    if not api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Replicate is not configured."
+        )
 
     try:
 
