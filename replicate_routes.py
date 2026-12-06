@@ -1317,20 +1317,68 @@ def get_audio_video_status(
             )
         }
 
+    
     if local_status == "failed":
+
+        connection = audio_video_db()
+
+        try:
+            with connection:
+                with connection.cursor() as cur:
+
+                    cur.execute("""
+                        SELECT refund_status, error
+                        FROM replicate_audio_video_jobs
+                        WHERE reservation_id = %s::uuid
+                    """, (reservation_id,))
+
+                    failed_job = cur.fetchone()
+
+        finally:
+            connection.close()
+
+        refund_status, saved_error = failed_job
+
+        if refund_status != "recorded":
+
+            thomas_ai.refund_credits(
+                current_user["user_id"],
+                reservation_id,
+                "standard",
+                generation_type="video"
+            )
+
+            connection = audio_video_db()
+
+            try:
+                with connection:
+                    with connection.cursor() as cur:
+
+                        cur.execute("""
+                            SELECT 1
+                            FROM credit_transactions
+                            WHERE reservation_id = %s::uuid
+                              AND transaction_type = 'generation_refund'
+                        """, (reservation_id,))
+
+                        if cur.fetchone():
+                            cur.execute("""
+                                UPDATE replicate_audio_video_jobs
+                                SET refund_status = 'recorded',
+                                    updated_at = NOW()
+                                WHERE reservation_id = %s::uuid
+                            """, (reservation_id,))
+
+            finally:
+                connection.close()
+
+            thomas_ai.release_provider_budget(reservation_id)
 
         return {
             "status": "error",
             "video_id": video_id,
-            "error": "Video generation failed."
-        }
-    
-
-    if not api_key:
-        raise HTTPException(
-            status_code=503,
-            detail="Replicate is not configured."
-        )
+            "error": saved_error or "Video generation failed."
+}
 
     # 3. Retrieve provider status.
 
