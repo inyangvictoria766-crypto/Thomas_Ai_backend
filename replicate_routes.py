@@ -1319,6 +1319,8 @@ def get_audio_video_status(
 
     
     if local_status == "failed":
+        
+        thomas_ai.release_provider_budget(reservation_id)
 
         connection = audio_video_db()
 
@@ -1379,7 +1381,7 @@ def get_audio_video_status(
             finally:
                 connection.close()
 
-            thomas_ai.release_provider_budget(reservation_id)
+        
 
         return {
             "status": "error",
