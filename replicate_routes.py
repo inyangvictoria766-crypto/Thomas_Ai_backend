@@ -1049,6 +1049,7 @@ def submit_audio_video_job(
         with connection:
             with connection.cursor() as cur:
 
+                
                 cur.execute("""
                     INSERT INTO generation_history (
                         user_id,
@@ -1057,21 +1058,19 @@ def submit_audio_video_job(
                         status,
                         reservation_id,
                         model,
-                        provider_cost_usd,
-                        accounting_status
+                         accounting_status
                     )
                     VALUES (
-                        %s, %s, %s, 'processing',
-                        %s::uuid, %s, %s, 'pending'
+                         %s, %s, %s, 'processing',
+                        %s::uuid, %s, 'pending'
                     )
-                """, (
+               """, (
                     user_id,
                     quality,
                     VIDEO_PROVIDER,
                     reservation_id,
-                    VIDEO_MODEL,
-                    provider_cost
-                ))
+                    VIDEO_MODEL
+                 ))
 
                 cur.execute("""
                     INSERT INTO replicate_audio_video_jobs (
