@@ -1406,18 +1406,35 @@ def get_audio_video_status(
         finally:
             connection.close()
 
+        
         if changed:
 
-            thomas_ai.refund_credits(
+            refund_result = thomas_ai.refund_credits(
                 current_user["user_id"],
                 reservation_id,
                 "standard",
                 generation_type="video"
             )
 
+            if refund_result is not False:
+                connection = audio_video_db()
+
+                try:
+                    with connection:
+                        with connection.cursor() as cur:
+                            cur.execute("""
+                                UPDATE replicate_audio_video_jobs
+                                SET refund_status = 'recorded',
+                                    updated_at = NOW()
+                                WHERE reservation_id = %s::uuid
+                            """, (reservation_id,))
+
+                finally:
+                    connection.close()
+
             thomas_ai.release_provider_budget(
                 reservation_id
-            )
+                            )
 
         return {
             "status": "error",
