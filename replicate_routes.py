@@ -1493,8 +1493,6 @@ def get_audio_video_status(
             finally:
                 connection.close()
 
-            thomas_ai.release_provider_budget(reservation_id)
-
         return {
             "status": "error",
             "video_id": video_id,
