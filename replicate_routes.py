@@ -8,6 +8,10 @@ from fastapi.security import HTTPAuthorizationCredentials
 from fastapi import Form, File
 from fastapi import UploadFile, File, HTTPException
 
+import cloudinary
+
+from urllib.parse import urlparse
+
 import thomas_ai
 
 
