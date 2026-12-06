@@ -1337,6 +1337,13 @@ def get_audio_video_status(
         finally:
             connection.close()
 
+        
+        if not failed_job:
+            raise HTTPException(
+                status_code=404,
+                detail="Failed video job not found."
+            )
+
         refund_status, saved_error = failed_job
 
         if refund_status != "recorded":
