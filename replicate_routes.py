@@ -1728,3 +1728,17 @@ print(
     generate_audio_video.__annotations__,
     flush=True
                 )
+
+for route in app.routes:
+    if getattr(route, "path", "") == "/replicate/generate-audio-video":
+        print(
+            "AUDIO BODY PARAMS:",
+            route.dependant.body_params,
+            flush=True
+        )
+
+        print(
+            "AUDIO QUERY PARAMS:",
+            route.dependant.query_params,
+            flush=True
+        )
