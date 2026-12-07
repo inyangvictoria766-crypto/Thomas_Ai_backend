@@ -937,7 +937,6 @@ def update_audio_video_job(
 # VIDEO GENERATION ENDPOINT
 # ==========================================
 
-@app.post("/replicate/generate-audio-video")
 
 def submit_audio_video_job(
     data,
