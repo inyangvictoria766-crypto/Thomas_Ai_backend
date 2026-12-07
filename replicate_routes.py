@@ -7,6 +7,7 @@ from fastapi import HTTPException, Depends
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi import Form, File
 from fastapi import UploadFile, File, HTTPException
+from pydantic import BaseModel
 
 import cloudinary
 
