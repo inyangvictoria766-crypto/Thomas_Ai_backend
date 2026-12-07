@@ -1715,4 +1715,16 @@ def get_audio_video_status(
             "recorded" if accounting_ok else "pending"
         )
     }
+import inspect
 
+print(
+    "AUDIO ROUTE SIGNATURE:",
+    inspect.signature(generate_audio_video),
+    flush=True
+)
+
+print(
+    "AUDIO ROUTE MODEL:",
+    generate_audio_video.__annotations__,
+    flush=True
+                )
