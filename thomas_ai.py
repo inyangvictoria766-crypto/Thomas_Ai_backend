@@ -1946,43 +1946,51 @@ def get_credits(
 
 
 
+
 @app.get("/regional-pricing")
 def get_regional_pricing(request: Request):
-    # Get visitor IP, considering trusted proxy headers
-    forwarded_for = request.headers.get("x-forwarded-for")
+    # Use the client IP supplied by Render's Cloudflare edge.
+    raw_ip = request.headers.get("cf-connecting-ip")
 
-    if forwarded_for:
-        client_ip = forwarded_for.split(",")[0].strip()
-    else:
-        client_ip = (
-            request.client.host
-            if request.client
-            else None
-        )
-
-    country_code = "NG"
+    country_code = None
+    detection_status = "unavailable"
 
     try:
-        if client_ip and client_ip not in (
-            "127.0.0.1",
-            "::1"
-        ):
+        client_ip = None
+
+        if raw_ip:
+            client_ip = str(
+                ipaddress.ip_address(raw_ip.strip())
+            )
+
+        if client_ip and ipaddress.ip_address(client_ip).is_global:
             geo_response = requests.get(
                 f"https://ipwho.is/{client_ip}",
                 timeout=5
             )
+            geo_response.raise_for_status()
 
             geo_data = geo_response.json()
 
             if geo_data.get("success"):
                 country_code = (
-                    geo_data.get("country_code") or "NG"
+                    geo_data.get("country_code") or ""
                 ).upper()
 
-    except Exception:
-        country_code = "NG"
+                if len(country_code) == 2:
+                    detection_status = "success"
+                else:
+                    country_code = None
 
-    is_nigeria = country_code == "NG"
+    except Exception:
+        country_code = None
+
+    # Unknown or failed detection defaults to Nigerian
+    # display pricing, not international pricing.
+    is_nigeria = (
+        country_code == "NG"
+        or country_code is None
+    )
 
     if is_nigeria:
         packages = CREDIT_PACKAGES
@@ -1993,6 +2001,7 @@ def get_regional_pricing(request: Request):
 
     return {
         "status": "success",
+        "detection_status": detection_status,
         "country_code": country_code,
         "pricing_region": pricing_region,
         "display_currency": (
@@ -2004,8 +2013,8 @@ def get_regional_pricing(request: Request):
             else INTERNATIONAL_USD_TO_NGN_RATE
         ),
         "packages": packages
-    }
-    
+}
+                
 # buying credits 
 
 
