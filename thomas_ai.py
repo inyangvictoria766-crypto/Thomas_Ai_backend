@@ -1999,9 +1999,10 @@ def get_regional_pricing(request: Request):
                 else:
                     country_code = None
 
-    except Exception:
+    
+    except Exception as e:
+        print("REGIONAL PRICING ERROR:", repr(e))
         country_code = None
-
     # Unknown or failed detection defaults to Nigerian
     # display pricing, not international pricing.
     is_nigeria = (
