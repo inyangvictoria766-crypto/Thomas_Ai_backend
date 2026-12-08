@@ -2434,6 +2434,7 @@ def calculate_provider_allocations(report):
     
 
     
+
 @app.post("/paystack-webhook")
 async def paystack_webhook(request: Request):
 
@@ -2477,16 +2478,25 @@ async def paystack_webhook(request: Request):
         return {"status": "ignored"}
 
     payment = payload.get("data") or {}
+
     reference = payment.get("reference")
     amount = payment.get("amount")
-    currency = payment.get("currency")
-    metadata = payment.get("metadata") or {}
+    currency = str(
+        payment.get("currency") or ""
+    ).upper()
 
-    if not reference or currency != "NGN":
+    if (
+        not reference
+        or not isinstance(amount, int)
+        or amount <= 0
+        or currency not in ("NGN", "USD")
+    ):
         raise HTTPException(
             status_code=400,
             detail="Invalid payment details."
         )
+
+    # Verify payment directly with Paystack
     try:
         verification_response = requests.get(
             f"https://api.paystack.co/transaction/verify/{reference}",
@@ -2498,22 +2508,6 @@ async def paystack_webhook(request: Request):
 
         verification = verification_response.json()
         verified_payment = verification.get("data") or {}
-        paystack_fee_minor = verified_payment.get("fees")
-        print(
-           "PAYSTACK VERIFIED FEE:",
-            repr(paystack_fee_minor),
-            flush=True
-        )
-        
-        if paystack_fee_minor is not None:
-            paystack_fee_minor = int(paystack_fee_minor)
-
-            if paystack_fee_minor < 0:
-                raise HTTPException(
-                   status_code=400,
-                  detail="Invalid Paystack fee."
-        )
-        verified_metadata = verified_payment.get("metadata") or {}
 
         if (
             not verification_response.ok
@@ -2521,17 +2515,52 @@ async def paystack_webhook(request: Request):
             or verified_payment.get("status") != "success"
             or verified_payment.get("reference") != reference
             or verified_payment.get("amount") != amount
-            or verified_payment.get("currency") != "NGN"
+            or verified_payment.get("currency") != currency
         ):
             raise HTTPException(
                 status_code=400,
                 detail="Paystack payment verification failed."
             )
 
+        verified_metadata = (
+            verified_payment.get("metadata") or {}
+        )
+
+        paystack_fee_minor = verified_payment.get("fees")
+
+        if paystack_fee_minor is None:
+            paystack_fee_minor = 0
+        else:
+            paystack_fee_minor = int(paystack_fee_minor)
+
+        if (
+            paystack_fee_minor < 0
+            or paystack_fee_minor > amount
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid Paystack fee."
+            )
+
+        print(
+            "PAYSTACK VERIFIED:",
+            reference,
+            currency,
+            "FEE:",
+            paystack_fee_minor,
+            flush=True
+        )
+
     except requests.RequestException:
         raise HTTPException(
             status_code=502,
             detail="Could not verify payment with Paystack."
+        )
+
+    except (ValueError, TypeError):
+        raise HTTPException(
+            status_code=502,
+            detail="Invalid Paystack verification response."
         )
 
     connection = None
@@ -2540,10 +2569,17 @@ async def paystack_webhook(request: Request):
         connection = psycopg2.connect(
             os.getenv("DATABASE_URL")
         )
+
         cursor = connection.cursor()
 
+        # Lock the pending transaction
         cursor.execute("""
-            SELECT user_id, amount, credits, status
+            SELECT
+                user_id,
+                amount,
+                credits,
+                status,
+                currency
             FROM payment_transactions
             WHERE reference = %s
             FOR UPDATE;
@@ -2557,22 +2593,18 @@ async def paystack_webhook(request: Request):
                 detail="Payment reference not found."
             )
 
-        user_id, expected_amount, credits, status = transaction
-        from decimal import Decimal
-        customer_obligation_minor = expected_amount - (
-        paystack_fee_minor or 0
-        )
+        (
+            user_id,
+            expected_amount,
+            credits,
+            status,
+            expected_currency
+        ) = transaction
 
-        provider_reserve_minor = 0
-        business_profit_minor = 0
-
-        provider_reserve_minor = 0
-        business_profit_minor = 0
-     
-
-
+        # Match Paystack payment against our database
         if (
             amount != expected_amount
+            or currency != expected_currency
             or verified_metadata.get("user_id") != str(user_id)
         ):
             raise HTTPException(
@@ -2590,54 +2622,79 @@ async def paystack_webhook(request: Request):
                 detail="Payment is not pending."
             )
 
+        customer_obligation_minor = (
+            expected_amount - paystack_fee_minor
+        )
+
+        provider_reserve_minor = 0
+        business_profit_minor = 0
+
+        # Add purchased credits
         cursor.execute("""
             UPDATE app_users
             SET credits = credits + %s
             WHERE user_id = %s;
         """, (credits, user_id))
 
+        if cursor.rowcount != 1:
+            raise HTTPException(
+                status_code=404,
+                detail="User account not found."
+            )
+
+        # Mark payment successful
         cursor.execute("""
             UPDATE payment_transactions
             SET status = 'successful',
                 paid_at = NOW()
-            WHERE reference = %s;
+            WHERE reference = %s
+              AND status = 'pending';
         """, (reference,))
+
+        if cursor.rowcount != 1:
+            raise HTTPException(
+                status_code=409,
+                detail="Payment status could not be updated."
+            )
+
+        # Record gross customer payment
         cursor.execute("""
-    INSERT INTO business_ledger (
-        entry_type,
-        direction,
-        amount_minor,
-        currency,
-        unit_scale,
-        source,
-        source_reference,
-        description,
-        metadata
-    )
-    VALUES (
-        'customer_payment',
-        'income',
-        %s,
-        'NGN',
-        100,
-        'paystack',
-        %s,
-        %s,
-        jsonb_build_object(
-            'user_id', %s,
-            'credits', %s
-        )
-    );
-""", (
-    expected_amount,
-    reference,
-    f"Paystack credit purchase: {credits} credits",
-    str(user_id),
-    credits
-))
-        
-        
-        if paystack_fee_minor is not None and paystack_fee_minor > 0:
+            INSERT INTO business_ledger (
+                entry_type,
+                direction,
+                amount_minor,
+                currency,
+                unit_scale,
+                source,
+                source_reference,
+                description,
+                metadata
+            )
+            VALUES (
+                'customer_payment',
+                'income',
+                %s,
+                %s,
+                100,
+                'paystack',
+                %s,
+                %s,
+                jsonb_build_object(
+                    'user_id', %s,
+                    'credits', %s
+                )
+            );
+        """, (
+            expected_amount,
+            currency,
+            reference,
+            f"Paystack credit purchase: {credits} credits",
+            str(user_id),
+            credits
+        ))
+
+        # Record Paystack transaction fee
+        if paystack_fee_minor > 0:
             cursor.execute("""
                 INSERT INTO business_ledger (
                     entry_type,
@@ -2654,7 +2711,7 @@ async def paystack_webhook(request: Request):
                     'payment_fee',
                     'expense',
                     %s,
-                    'NGN',
+                    %s,
                     100,
                     'paystack',
                     %s,
@@ -2669,10 +2726,12 @@ async def paystack_webhook(request: Request):
                 DO NOTHING;
             """, (
                 paystack_fee_minor,
+                currency,
                 reference,
                 str(user_id)
             ))
 
+        # Record payment allocation
         cursor.execute("""
             INSERT INTO payment_allocations (
                 payment_reference,
@@ -2683,14 +2742,17 @@ async def paystack_webhook(request: Request):
                 business_profit_minor,
                 currency
             )
-            VALUES (%s, %s, %s, %s, 0, 0, 'NGN')
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (payment_reference) DO NOTHING
             RETURNING id;
         """, (
             reference,
             expected_amount,
-            paystack_fee_minor or 0,
-            customer_obligation_minor
+            paystack_fee_minor,
+            customer_obligation_minor,
+            provider_reserve_minor,
+            business_profit_minor,
+            currency
         ))
 
         allocation = cursor.fetchone()
@@ -2701,13 +2763,17 @@ async def paystack_webhook(request: Request):
                 detail="Payment allocation already exists."
             )
 
+        # Update the matching currency account
         cursor.execute("""
             UPDATE business_accounts
             SET balance_minor = balance_minor + %s,
                 updated_at = NOW()
             WHERE account_name = 'customer_obligations'
-              AND currency = 'NGN';
-        """, (customer_obligation_minor,))
+              AND currency = %s;
+        """, (
+            customer_obligation_minor,
+            currency
+        ))
 
         if cursor.rowcount != 1:
             raise HTTPException(
@@ -2715,13 +2781,13 @@ async def paystack_webhook(request: Request):
                 detail="Customer obligation account missing."
             )
 
+        # Commit everything together
         connection.commit()
-        
-        
 
         return {
             "status": "success",
-            "credits_added": credits
+            "credits_added": credits,
+            "currency": currency
         }
 
     except HTTPException:
@@ -2733,7 +2799,11 @@ async def paystack_webhook(request: Request):
         if connection:
             connection.rollback()
 
-        print("PAYSTACK WEBHOOK ERROR:", repr(error), flush=True)
+        print(
+            "PAYSTACK WEBHOOK ERROR:",
+            repr(error),
+            flush=True
+        )
 
         raise HTTPException(
             status_code=500,
@@ -2743,6 +2813,8 @@ async def paystack_webhook(request: Request):
     finally:
         if connection:
             connection.close()
+        
+
 
 class ImageRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=1000)
