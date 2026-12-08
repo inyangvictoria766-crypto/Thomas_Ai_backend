@@ -1942,6 +1942,68 @@ def get_credits(
         "user_id": current_user["user_id"],
         "credits": current_user["credits"]
 }
+
+
+
+@app.get("/regional-pricing")
+def get_regional_pricing(request: Request):
+    # Get visitor IP, considering trusted proxy headers
+    forwarded_for = request.headers.get("x-forwarded-for")
+
+    if forwarded_for:
+        client_ip = forwarded_for.split(",")[0].strip()
+    else:
+        client_ip = (
+            request.client.host
+            if request.client
+            else None
+        )
+
+    country_code = "NG"
+
+    try:
+        if client_ip and client_ip not in (
+            "127.0.0.1",
+            "::1"
+        ):
+            geo_response = requests.get(
+                f"https://ipwho.is/{client_ip}",
+                timeout=5
+            )
+
+            geo_data = geo_response.json()
+
+            if geo_data.get("success"):
+                country_code = (
+                    geo_data.get("country_code") or "NG"
+                ).upper()
+
+    except Exception:
+        country_code = "NG"
+
+    is_nigeria = country_code == "NG"
+
+    if is_nigeria:
+        packages = CREDIT_PACKAGES
+        pricing_region = "NG"
+    else:
+        packages = USD_CREDIT_PACKAGES
+        pricing_region = "INTERNATIONAL"
+
+    return {
+        "status": "success",
+        "country_code": country_code,
+        "pricing_region": pricing_region,
+        "display_currency": (
+            "NGN" if is_nigeria else "USD"
+        ),
+        "payment_currency": "NGN",
+        "exchange_rate": (
+            None if is_nigeria
+            else INTERNATIONAL_USD_TO_NGN_RATE
+        ),
+        "packages": packages
+    }
     
 # buying credits 
 
