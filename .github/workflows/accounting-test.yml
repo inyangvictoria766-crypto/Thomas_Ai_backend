@@ -47,4 +47,6 @@ jobs:
         run: python test_replicate.py
       - name: Test Character Replacement Status
         run: python -m unittest -v test_character_status
+      - name: Run regional pricing tests
+        run: python -m unittest -v test_regional_pricing
         
