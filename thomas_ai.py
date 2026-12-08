@@ -101,6 +101,29 @@ CREDIT_PACKAGES = {
     }
 }
 
+USD_CREDIT_PACKAGES = {
+    "basic": {
+        "amount": 399,
+        "credits": 50
+    },
+    "standard": {
+        "amount": 999,
+        "credits": 150
+    },
+    "growth": {
+        "amount": 2499,
+        "credits": 500
+    },
+    "pro": {
+        "amount": 4999,
+        "credits": 1200
+    },
+    "ultimate": {
+        "amount": 8999,
+        "credits": 2500
+    }
+}
+
 
 
 PROVIDER_FUNDING_CONFIG = {
