@@ -102,28 +102,26 @@ CREDIT_PACKAGES = {
     }
 }
 
+
 USD_CREDIT_PACKAGES = {
+    "starter": {
+        "amount": 199,
+        "credits": 50
+    },
     "basic": {
         "amount": 399,
-        "credits": 50
+        "credits": 150
     },
     "standard": {
         "amount": 999,
-        "credits": 150
+        "credits": 450
     },
     "growth": {
         "amount": 2499,
-        "credits": 500
-    },
-    "pro": {
-        "amount": 4999,
         "credits": 1200
-    },
-    "ultimate": {
-        "amount": 8999,
-        "credits": 2500
     }
 }
+
 
 
 # International pricing conversion
