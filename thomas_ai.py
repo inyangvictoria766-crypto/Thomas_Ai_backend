@@ -28,6 +28,7 @@ from pydantic import EmailStr
 from pydantic import BaseModel, EmailStr
 from decimal import Decimal, ROUND_HALF_UP
 from pydantic import BaseModel
+import ipaddress
 password_hash = PasswordHash.recommended()
 
 
