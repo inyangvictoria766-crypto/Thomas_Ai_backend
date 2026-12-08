@@ -26,6 +26,7 @@ from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
 from pydantic import EmailStr
 from pydantic import BaseModel, EmailStr
+from decimal import Decimal, ROUND_HALF_UP
 from pydantic import BaseModel
 password_hash = PasswordHash.recommended()
 
@@ -1946,6 +1947,7 @@ def get_credits(
     
 # buying credits 
 
+
 @app.post("/buy-credits")
 def buy_credits(
     data: CreditPurchaseRequest,
@@ -1954,24 +1956,52 @@ def buy_credits(
     package_name = data.package.lower().strip()
     currency = (data.currency or "NGN").strip().upper()
 
-    # Select the correct pricing configuration
+    # Select package and calculate actual NGN charge
     if currency == "NGN":
-        package_config = CREDIT_PACKAGES
+        package = CREDIT_PACKAGES.get(package_name)
+
+        if not package:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid credit package."
+            )
+
+        amount_to_charge = package["amount"]
+        display_amount = package["amount"]
+        display_currency = "NGN"
+
     elif currency == "USD":
-        package_config = USD_CREDIT_PACKAGES
+        package = USD_CREDIT_PACKAGES.get(package_name)
+
+        if not package:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid international credit package."
+            )
+
+        # USD package amounts are in cents.
+        # Converted amount is in NGN kobo.
+        amount_to_charge = int(
+            (
+                Decimal(package["amount"])
+                * Decimal(str(INTERNATIONAL_USD_TO_NGN_RATE))
+            ).quantize(
+                Decimal("1"),
+                rounding=ROUND_HALF_UP
+            )
+        )
+
+        display_amount = package["amount"]
+        display_currency = "USD"
+
     else:
         raise HTTPException(
             status_code=400,
             detail="Unsupported payment currency."
         )
 
-    package = package_config.get(package_name)
-
-    if not package:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid credit package."
-        )
+    # Paystack and our payment records use NGN
+    payment_currency = "NGN"
 
     secret_key = os.getenv("PAYSTACK_SECRET_KEY")
 
@@ -1984,7 +2014,7 @@ def buy_credits(
     reference = "thomas_" + uuid.uuid4().hex
     connection = None
 
-    # Save pending payment before initializing Paystack
+    # Save pending payment
     try:
         connection = psycopg2.connect(
             os.getenv("DATABASE_URL")
@@ -1998,9 +2028,9 @@ def buy_credits(
         """, (
             current_user["user_id"],
             reference,
-            package["amount"],
+            amount_to_charge,
             package["credits"],
-            currency
+            payment_currency
         ))
 
         connection.commit()
@@ -2019,7 +2049,7 @@ def buy_credits(
         if connection:
             connection.close()
 
-    # Initialize Paystack payment
+    # Initialize Paystack payment in NGN
     try:
         response = requests.post(
             "https://api.paystack.co/transaction/initialize",
@@ -2029,13 +2059,14 @@ def buy_credits(
             },
             json={
                 "email": data.email,
-                "amount": package["amount"],
-                "currency": currency,
+                "amount": amount_to_charge,
+                "currency": payment_currency,
                 "reference": reference,
                 "metadata": {
                     "user_id": str(current_user["user_id"]),
                     "package": package_name,
-                    "currency": currency
+                    "currency": payment_currency,
+                    "pricing_currency": display_currency
                 }
             },
             timeout=30
@@ -2065,9 +2096,12 @@ def buy_credits(
             "status": "success",
             "authorization_url": authorization_url,
             "reference": reference,
-            "currency": currency,
-            "amount": package["amount"],
-            "credits": package["credits"]
+            "currency": payment_currency,
+            "amount": amount_to_charge,
+            "credits": package["credits"],
+            "display_currency": display_currency,
+            "display_amount": display_amount,
+            "approximate_ngn_amount": amount_to_charge
         }
 
     except requests.RequestException:
@@ -2075,7 +2109,6 @@ def buy_credits(
             status_code=502,
             detail="Payment service temporarily unavailable."
         )
-        
         
 
     
