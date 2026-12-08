@@ -1946,7 +1946,24 @@ def get_credits(
 
 
 
-
+@app.get("/debug-ip")
+def debug_ip(request: Request):
+    return {
+        "client_host": (
+            request.client.host
+            if request.client else None
+        ),
+        "cf_connecting_ip": request.headers.get(
+            "cf-connecting-ip"
+        ),
+        "x_forwarded_for": request.headers.get(
+            "x-forwarded-for"
+        ),
+        "x_real_ip": request.headers.get(
+            "x-real-ip"
+        )
+}
+    
 @app.get("/regional-pricing")
 def get_regional_pricing(request: Request):
     # Use the client IP supplied by Render's Cloudflare edge.
