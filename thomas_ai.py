@@ -1941,13 +1941,27 @@ def get_credits(
 }
     
 # buying credits 
+
 @app.post("/buy-credits")
 def buy_credits(
     data: CreditPurchaseRequest,
     current_user: dict = Depends(get_authenticated_user)
 ):
     package_name = data.package.lower().strip()
-    package = CREDIT_PACKAGES.get(package_name)
+    currency = (data.currency or "NGN").strip().upper()
+
+    # Select the correct pricing configuration
+    if currency == "NGN":
+        package_config = CREDIT_PACKAGES
+    elif currency == "USD":
+        package_config = USD_CREDIT_PACKAGES
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported payment currency."
+        )
+
+    package = package_config.get(package_name)
 
     if not package:
         raise HTTPException(
@@ -1964,9 +1978,9 @@ def buy_credits(
         )
 
     reference = "thomas_" + uuid.uuid4().hex
-
     connection = None
 
+    # Save pending payment before initializing Paystack
     try:
         connection = psycopg2.connect(
             os.getenv("DATABASE_URL")
@@ -1975,13 +1989,14 @@ def buy_credits(
 
         cursor.execute("""
             INSERT INTO payment_transactions
-            (user_id, reference, amount, credits, status)
-            VALUES (%s, %s, %s, %s, 'pending');
+            (user_id, reference, amount, credits, status, currency)
+            VALUES (%s, %s, %s, %s, 'pending', %s);
         """, (
             current_user["user_id"],
             reference,
             package["amount"],
-            package["credits"]
+            package["credits"],
+            currency
         ))
 
         connection.commit()
@@ -2000,6 +2015,7 @@ def buy_credits(
         if connection:
             connection.close()
 
+    # Initialize Paystack payment
     try:
         response = requests.post(
             "https://api.paystack.co/transaction/initialize",
@@ -2010,18 +2026,17 @@ def buy_credits(
             json={
                 "email": data.email,
                 "amount": package["amount"],
-                "currency": "NGN",
+                "currency": currency,
                 "reference": reference,
                 "metadata": {
-                "user_id": str(current_user["user_id"]),
-                "package": package_name
-                
+                    "user_id": str(current_user["user_id"]),
+                    "package": package_name,
+                    "currency": currency
                 }
             },
             timeout=30
-                )
+        )
 
-        
         result = response.json()
         payment_data = result.get("data") or {}
 
@@ -2029,9 +2044,9 @@ def buy_credits(
         returned_reference = payment_data.get("reference")
 
         if (
-             not response.ok
-             or not result.get("status")
-             or not authorization_url
+            not response.ok
+            or not result.get("status")
+            or not authorization_url
             or not authorization_url.startswith(
                 "https://checkout.paystack.com/"
             )
@@ -2042,11 +2057,13 @@ def buy_credits(
                 detail="Could not initialize payment."
             )
 
-        
         return {
             "status": "success",
             "authorization_url": authorization_url,
-            "reference": reference
+            "reference": reference,
+            "currency": currency,
+            "amount": package["amount"],
+            "credits": package["credits"]
         }
 
     except requests.RequestException:
@@ -2054,7 +2071,7 @@ def buy_credits(
             status_code=502,
             detail="Payment service temporarily unavailable."
         )
-
+        
         
 
     
