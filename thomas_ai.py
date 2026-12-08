@@ -125,6 +125,8 @@ USD_CREDIT_PACKAGES = {
 }
 
 
+# International pricing conversion
+INTERNATIONAL_USD_TO_NGN_RATE = 1500
 
 PROVIDER_FUNDING_CONFIG = {
     "enabled": True,
