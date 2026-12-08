@@ -2035,17 +2035,63 @@ def get_regional_pricing(request: Request):
                 
 # buying credits 
 
-
 @app.post("/buy-credits")
 def buy_credits(
     data: CreditPurchaseRequest,
+    request: Request,
     current_user: dict = Depends(get_authenticated_user)
 ):
     package_name = data.package.lower().strip()
-    currency = (data.currency or "NGN").strip().upper()
 
-    # Select package and calculate actual NGN charge
-    if currency == "NGN":
+    # -----------------------------------------
+    # 1. DETECT CUSTOMER COUNTRY ON THE SERVER
+    # -----------------------------------------
+
+    raw_ip = request.headers.get("cf-connecting-ip")
+
+    if not raw_ip:
+        raise HTTPException(
+            status_code=503,
+            detail="Could not verify your location. Please try again."
+        )
+
+    try:
+        client_ip = str(
+            ipaddress.ip_address(raw_ip.strip())
+        )
+
+        if not ipaddress.ip_address(client_ip).is_global:
+            raise ValueError("Invalid public IP address.")
+
+        geo_response = requests.get(
+            f"https://ipwho.is/{client_ip}",
+            timeout=5
+        )
+        geo_response.raise_for_status()
+
+        geo_data = geo_response.json()
+
+        if not geo_data.get("success"):
+            raise ValueError("Country detection failed.")
+
+        country_code = (
+            geo_data.get("country_code") or ""
+        ).upper()
+
+        if len(country_code) != 2:
+            raise ValueError("Invalid country code.")
+
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail="Could not verify your country. Please try again."
+        )
+
+    # -----------------------------------------
+    # 2. SELECT PRICING FROM DETECTED COUNTRY
+    # -----------------------------------------
+
+    if country_code == "NG":
         package = CREDIT_PACKAGES.get(package_name)
 
         if not package:
@@ -2057,8 +2103,9 @@ def buy_credits(
         amount_to_charge = package["amount"]
         display_amount = package["amount"]
         display_currency = "NGN"
+        pricing_region = "NG"
 
-    elif currency == "USD":
+    else:
         package = USD_CREDIT_PACKAGES.get(package_name)
 
         if not package:
@@ -2068,7 +2115,8 @@ def buy_credits(
             )
 
         # USD package amounts are in cents.
-        # Converted amount is in NGN kobo.
+        # Convert USD cents to NGN kobo.
+
         amount_to_charge = int(
             (
                 Decimal(package["amount"])
@@ -2081,15 +2129,14 @@ def buy_credits(
 
         display_amount = package["amount"]
         display_currency = "USD"
+        pricing_region = "INTERNATIONAL"
 
-    else:
-        raise HTTPException(
-            status_code=400,
-            detail="Unsupported payment currency."
-        )
-
-    # Paystack and our payment records use NGN
+    # Paystack transactions remain in NGN.
     payment_currency = "NGN"
+
+    # -----------------------------------------
+    # 3. CHECK PAYSTACK CONFIGURATION
+    # -----------------------------------------
 
     secret_key = os.getenv("PAYSTACK_SECRET_KEY")
 
@@ -2102,11 +2149,15 @@ def buy_credits(
     reference = "thomas_" + uuid.uuid4().hex
     connection = None
 
-    # Save pending payment
+    # -----------------------------------------
+    # 4. SAVE PENDING PAYMENT
+    # -----------------------------------------
+
     try:
         connection = psycopg2.connect(
             os.getenv("DATABASE_URL")
         )
+
         cursor = connection.cursor()
 
         cursor.execute("""
@@ -2137,7 +2188,10 @@ def buy_credits(
         if connection:
             connection.close()
 
-    # Initialize Paystack payment in NGN
+    # -----------------------------------------
+    # 5. INITIALIZE PAYSTACK PAYMENT
+    # -----------------------------------------
+
     try:
         response = requests.post(
             "https://api.paystack.co/transaction/initialize",
@@ -2154,7 +2208,9 @@ def buy_credits(
                     "user_id": str(current_user["user_id"]),
                     "package": package_name,
                     "currency": payment_currency,
-                    "pricing_currency": display_currency
+                    "pricing_currency": display_currency,
+                    "pricing_region": pricing_region,
+                    "country_code": country_code
                 }
             },
             timeout=30
@@ -2163,7 +2219,10 @@ def buy_credits(
         result = response.json()
         payment_data = result.get("data") or {}
 
-        authorization_url = payment_data.get("authorization_url")
+        authorization_url = payment_data.get(
+            "authorization_url"
+        )
+
         returned_reference = payment_data.get("reference")
 
         if (
@@ -2189,7 +2248,9 @@ def buy_credits(
             "credits": package["credits"],
             "display_currency": display_currency,
             "display_amount": display_amount,
-            "approximate_ngn_amount": amount_to_charge
+            "approximate_ngn_amount": amount_to_charge,
+            "country_code": country_code,
+            "pricing_region": pricing_region
         }
 
     except requests.RequestException:
@@ -2197,7 +2258,6 @@ def buy_credits(
             status_code=502,
             detail="Payment service temporarily unavailable."
         )
-        
 
     
 
