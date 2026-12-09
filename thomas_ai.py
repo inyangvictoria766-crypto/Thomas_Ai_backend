@@ -2005,10 +2005,19 @@ def get_regional_pricing(request: Request):
         country_code = None
     # Unknown or failed detection defaults to Nigerian
     # display pricing, not international pricing.
+    h
+    # TEMPORARY INTERNATIONAL PRICING TEST
+    force_international_test = True
+
     is_nigeria = (
-        country_code == "NG"
-        or country_code is None
+        False if force_international_test
+        else (
+            country_code == "NG"
+            or country_code is None
+        )
     )
+
+
 
     if is_nigeria:
         packages = CREDIT_PACKAGES
