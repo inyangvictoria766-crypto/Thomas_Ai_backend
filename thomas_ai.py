@@ -29,6 +29,7 @@ from pydantic import BaseModel, EmailStr
 from decimal import Decimal, ROUND_HALF_UP
 from pydantic import BaseModel
 import ipaddress
+from fastapi.responses import HTMLResponse
 password_hash = PasswordHash.recommended()
 
 
