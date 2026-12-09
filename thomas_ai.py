@@ -2005,7 +2005,6 @@ def get_regional_pricing(request: Request):
         country_code = None
     # Unknown or failed detection defaults to Nigerian
     # display pricing, not international pricing.
-    h
     # TEMPORARY INTERNATIONAL PRICING TEST
     force_international_test = True
 
