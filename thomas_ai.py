@@ -2018,11 +2018,31 @@ def get_regional_pricing(request: Request):
 
 
 
+    
     if is_nigeria:
+        
         packages = CREDIT_PACKAGES
         pricing_region = "NG"
+
     else:
-        packages = USD_CREDIT_PACKAGES
+        packages = {}
+
+        for name, package in USD_CREDIT_PACKAGES.items():
+            approximate_ngn = int(
+                (
+                    Decimal(package["amount"])
+                    * Decimal(str(INTERNATIONAL_USD_TO_NGN_RATE))
+                ).quantize(
+                    Decimal("1"),
+                    rounding=ROUND_HALF_UP
+                )
+             )
+
+            packages[name] = {
+                **package,
+                "approximate_ngn_amount": approximate_ngn
+            }
+
         pricing_region = "INTERNATIONAL"
 
     return {
