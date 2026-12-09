@@ -2003,17 +2003,12 @@ def get_regional_pricing(request: Request):
     except Exception as e:
         print("REGIONAL PRICING ERROR:", repr(e))
         country_code = None
-    # Unknown or failed detection defaults to Nigerian
+    
     # display pricing, not international pricing.
-    # TEMPORARY INTERNATIONAL PRICING TEST
-    force_international_test = True
 
     is_nigeria = (
-        False if force_international_test
-        else (
-            country_code == "NG"
-            or country_code is None
-        )
+        country_code == "NG"
+        or country_code is None
     )
 
 
