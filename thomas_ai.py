@@ -199,6 +199,35 @@ security = HTTPBearer(auto_error=True)
 
 
 
+@app.get("/payment-return", response_class=HTMLResponse)
+def payment_return():
+    return """
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Returning to Thomas AI</title>
+    </head>
+    <body style="background:#0d1210;color:white;
+                 font-family:Arial;text-align:center;padding:50px 20px;">
+
+        <h2>Returning to Thomas AI...</h2>
+        <p>Your payment is being checked.</p>
+
+        <a href="thomasai://payment-return"
+           style="color:#4ade80;font-size:18px;">
+           Open Thomas AI
+        </a>
+
+        <script>
+            window.location.href = "thomasai://payment-return";
+        </script>
+
+    </body>
+    </html>
+    """
+
+
 def reserve_provider_budget(
     provider,
     reservation_id,
