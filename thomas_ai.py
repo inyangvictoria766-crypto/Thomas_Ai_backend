@@ -1503,6 +1503,19 @@ def record_generation(
                     raise ValueError(
                         "Generation cost does not match history."
                     )
+                # Lock provider funding before the reservation.
+                cursor.execute("""
+                    SELECT provider
+                    FROM provider_funding
+                    WHERE provider = %s
+                      AND currency = 'USD'
+                    FOR UPDATE;
+                """, (provider,))
+
+                if not cursor.fetchone():
+                    raise ValueError(
+                        "Provider funding record not found."
+                    )
 
                 # 3. Lock provider reservation.
                 cursor.execute("""
