@@ -3716,9 +3716,10 @@ def character_replacement_status(
         )
 
         try:
-            recovery_connection = psycopg2.connect(
-                os.getenv("DATABASE_URL")
-            )
+            if claim_token is not None:
+                recovery_connection = psycopg2.connect(
+             os.getenv("DATABASE_URL")
+                )
 
             with recovery_connection:
                 with recovery_connection.cursor() as cursor:
