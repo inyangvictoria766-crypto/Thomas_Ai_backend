@@ -3482,8 +3482,9 @@ def character_replacement_status(
     from decimal import Decimal
 
     user_id = current_user["user_id"]
-    connection = psycopg2.connect(os.getenv("DATABASE_URL"))
+    claim_token = None
 
+    connection = psycopg2.connect(os.getenv("DATABASE_URL"))
     try:
         with connection:
             with connection.cursor() as cursor:
