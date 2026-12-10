@@ -1,11 +1,35 @@
 
 import unittest
 from unittest.mock import patch, MagicMock
+
 import thomas_ai
 from fastapi import HTTPException
 
 
 class CharacterStatusTests(unittest.TestCase):
+
+    def make_connection(self, fetch_results=None, rowcount=1):
+        connection = MagicMock()
+        cursor = MagicMock()
+
+        cursor.__enter__.return_value = cursor
+        cursor.fetchone.side_effect = fetch_results or []
+        cursor.rowcount = rowcount
+
+        connection.cursor.return_value = cursor
+
+        return connection, cursor
+
+    def pending_job(self):
+        return (
+            "generating",
+            "test-reservation-id",
+            None,
+            {},
+            None,
+            "pending",
+            None
+        )
 
     @patch("thomas_ai.record_generation")
     @patch("thomas_ai.cloudinary.uploader.upload")
@@ -18,40 +42,24 @@ class CharacterStatusTests(unittest.TestCase):
         mock_upload,
         mock_record
     ):
+        select_connection, select_cursor = self.make_connection([
+            self.pending_job(),
+            ("test-reservation-id",)
+        ])
 
-        # Mock the existing database job
-        select_cursor = MagicMock()
-        select_cursor.fetchone.return_value = (
-            "generating",
-            "test-reservation-id",
-            5,
-            None,
-            {},
-            None
-        )
-
-        update_cursor = MagicMock()
-        update_cursor.rowcount = 1
-
-        select_connection = MagicMock()
-        select_connection.cursor.return_value = select_cursor
-
-        update_connection = MagicMock()
-        update_connection.cursor.return_value = update_cursor
+        update_connection, update_cursor = self.make_connection()
 
         mock_connect.side_effect = [
             select_connection,
             update_connection
         ]
 
-        # Mock Replicate response
         mock_status.return_value = {
             "status": "succeeded",
             "output": "https://example.com/result.mp4",
             "metrics": {"predict_time": 12}
         }
 
-        # Mock Cloudinary upload
         mock_upload.return_value = {
             "secure_url": "https://cloudinary.com/result.mp4",
             "duration": 5
@@ -59,19 +67,20 @@ class CharacterStatusTests(unittest.TestCase):
 
         mock_record.return_value = True
 
-        user = {
-            "user_id": "test-user-id"
-        }
+        user = {"user_id": "test-user-id"}
 
         result = thomas_ai.character_replacement_status(
             "test-generation-id",
             user
         )
 
-        
         self.assertEqual(result["status"], "completed")
-        mock_upload.assert_called_once()
+        self.assertEqual(
+            result["video"]["url"],
+            "https://cloudinary.com/result.mp4"
+        )
 
+        mock_upload.assert_called_once()
         mock_record.assert_called_once()
 
         update_args = update_cursor.execute.call_args[0][1]
@@ -80,11 +89,11 @@ class CharacterStatusTests(unittest.TestCase):
             update_args[1],
             "https://cloudinary.com/result.mp4"
         )
-
         self.assertEqual(update_args[3], 5)
 
-        update_connection.commit.assert_called_once()
-    
+        select_connection.close.assert_called_once()
+        update_connection.close.assert_called_once()
+
     @patch("thomas_ai.release_provider_budget")
     @patch("thomas_ai.refund_credits")
     @patch("thomas_ai.psycopg2.connect")
@@ -96,25 +105,12 @@ class CharacterStatusTests(unittest.TestCase):
         mock_refund,
         mock_release
     ):
+        select_connection, select_cursor = self.make_connection([
+            self.pending_job(),
+            ("test-reservation-id",)
+        ])
 
-        select_cursor = MagicMock()
-        select_cursor.fetchone.return_value = (
-            "generating",
-            "test-reservation-id",
-            5,
-            None,
-            {},
-            None
-        )
-
-        update_cursor = MagicMock()
-        update_cursor.rowcount = 1
-
-        select_connection = MagicMock()
-        select_connection.cursor.return_value = select_cursor
-
-        update_connection = MagicMock()
-        update_connection.cursor.return_value = update_cursor
+        update_connection, update_cursor = self.make_connection()
 
         mock_connect.side_effect = [
             select_connection,
@@ -144,39 +140,8 @@ class CharacterStatusTests(unittest.TestCase):
             "test-reservation-id"
         )
 
-        update_connection.commit.assert_called_once()
-    
-    
-    def prepare_poll_connections(self, mock_connect, job, count=2):
-        update_cursors = []
-        update_connections = []
-
-        connections = []
-
-        for _ in range(count):
-            select_cursor = MagicMock()
-            select_cursor.fetchone.return_value = job
-
-            select_connection = MagicMock()
-            select_connection.cursor.return_value = select_cursor
-
-            update_cursor = MagicMock()
-            update_cursor.rowcount = 1
-
-            update_connection = MagicMock()
-            update_connection.cursor.return_value = update_cursor
-
-            connections.extend([
-                select_connection,
-                update_connection
-            ])
-
-            update_cursors.append(update_cursor)
-            update_connections.append(update_connection)
-
-        mock_connect.side_effect = connections
-
-        return update_cursors, update_connections
+        select_connection.close.assert_called_once()
+        update_connection.close.assert_called_once()
 
     @patch("thomas_ai.record_generation")
     @patch("thomas_ai.cloudinary.uploader.upload")
@@ -189,27 +154,28 @@ class CharacterStatusTests(unittest.TestCase):
         mock_upload,
         mock_record
     ):
-        job = (
+        completed_job = (
             "completed",
             "test-reservation-id",
-            5,
             "https://cloudinary.com/result.mp4",
             {"predict_time": 12},
-            5
+            5,
+            "completed",
+            None
         )
 
-        _, update_connections = self.prepare_poll_connections(
-            mock_connect,
-            job
-        )
+        connection1, cursor1 = self.make_connection([
+            completed_job
+        ])
 
-        mock_status.return_value = {
-            "status": "succeeded",
-            "output": "https://example.com/result.mp4",
-            "metrics": {"predict_time": 12}
-        }
+        connection2, cursor2 = self.make_connection([
+            completed_job
+        ])
 
-        mock_record.return_value = True
+        mock_connect.side_effect = [
+            connection1,
+            connection2
+        ]
 
         user = {"user_id": "test-user-id"}
 
@@ -220,12 +186,17 @@ class CharacterStatusTests(unittest.TestCase):
             )
 
             self.assertEqual(result["status"], "completed")
+            self.assertEqual(
+                result["video"]["url"],
+                "https://cloudinary.com/result.mp4"
+            )
 
+        mock_status.assert_not_called()
         mock_upload.assert_not_called()
-        self.assertEqual(mock_record.call_count, 2)
+        mock_record.assert_not_called()
 
-        for connection in update_connections:
-            connection.commit.assert_called_once()
+        connection1.close.assert_called_once()
+        connection2.close.assert_called_once()
 
     @patch("thomas_ai.release_provider_budget")
     @patch("thomas_ai.refund_credits")
@@ -238,23 +209,28 @@ class CharacterStatusTests(unittest.TestCase):
         mock_refund,
         mock_release
     ):
-        job = (
+        failed_job = (
             "error",
             "test-reservation-id",
-            5,
             None,
             {},
+            None,
+            "completed",
             None
         )
 
-        _, update_connections = self.prepare_poll_connections(
-            mock_connect,
-            job
-        )
+        connection1, cursor1 = self.make_connection([
+            failed_job
+        ])
 
-        mock_status.return_value = {
-            "status": "failed"
-        }
+        connection2, cursor2 = self.make_connection([
+            failed_job
+        ])
+
+        mock_connect.side_effect = [
+            connection1,
+            connection2
+        ]
 
         user = {"user_id": "test-user-id"}
 
@@ -265,12 +241,14 @@ class CharacterStatusTests(unittest.TestCase):
             )
 
             self.assertEqual(result["status"], "error")
+            self.assertIsNone(result["video"])
 
-        self.assertEqual(mock_refund.call_count, 2)
-        self.assertEqual(mock_release.call_count, 2)
+        mock_status.assert_not_called()
+        mock_refund.assert_not_called()
+        mock_release.assert_not_called()
 
-        for connection in update_connections:
-            connection.commit.assert_called_once()
+        connection1.close.assert_called_once()
+        connection2.close.assert_called_once()
 
     @patch("thomas_ai.get_character_replacement_status")
     @patch("thomas_ai.psycopg2.connect")
@@ -279,18 +257,11 @@ class CharacterStatusTests(unittest.TestCase):
         mock_connect,
         mock_status
     ):
-        cursor = MagicMock()
-        cursor.fetchone.return_value = (
-            "generating",
-            "test-reservation-id",
-            5,
-            None,
-            {},
-            None
-        )
+        connection, cursor = self.make_connection([
+            self.pending_job(),
+            ("test-reservation-id",)
+        ])
 
-        connection = MagicMock()
-        connection.cursor.return_value = cursor
         mock_connect.return_value = connection
 
         mock_status.return_value = {
@@ -306,10 +277,9 @@ class CharacterStatusTests(unittest.TestCase):
             )
 
         self.assertEqual(context.exception.status_code, 502)
-        mock_connect.assert_called_once()
-        
+        connection.close.assert_called_once()
 
 
 if __name__ == "__main__":
     unittest.main()
-        
+    
