@@ -3606,6 +3606,7 @@ def character_replacement_status(
                 else:
                     raw_video_url = output
 
+                
                 if (
                     not isinstance(raw_video_url, str)
                     or not raw_video_url.startswith("https://")
@@ -3615,16 +3616,27 @@ def character_replacement_status(
                         detail="Completed job has no valid video URL."
                     )
 
-                cloudinary_result = cloudinary.uploader.upload(
-                    raw_video_url,
-                    folder="thomas_ai/character_replacement/results",
-                    public_id=f"character_replacement_{generation_id}",
-                    resource_type="video",
-                    overwrite=False
-                )
+                public_id = f"character_replacement_{generation_id}"
 
-                result_video_url = cloudinary_result["secure_url"]
-                output_duration = cloudinary_result.get("duration")
+                try:
+                    result_video_url, output_duration = get_cloudinary_video(
+                        public_id
+                    )
+
+                except cloudinary.exceptions.NotFound:
+                    cloudinary_result = cloudinary.uploader.upload(
+                        raw_video_url,
+                        folder="thomas_ai/character_replacement/results",
+                        public_id=public_id,
+                        resource_type="video",
+                        overwrite=False
+                    )
+
+                    result_video_url = cloudinary_result["secure_url"]
+
+                    output_duration = validate_character_video_duration(
+                        cloudinary_result.get("duration")
+                    )
 
             if not output_duration or output_duration <= 0:
                 raise HTTPException(
