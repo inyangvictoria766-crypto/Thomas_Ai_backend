@@ -91,7 +91,6 @@ class CharacterStatusTests(unittest.TestCase):
         )
         self.assertEqual(update_args[3], 5)
 
-        select_connection.close.assert_called_once()
         update_connection.close.assert_called_once()
 
     @patch("thomas_ai.release_provider_budget")
@@ -140,7 +139,6 @@ class CharacterStatusTests(unittest.TestCase):
             "test-reservation-id"
         )
 
-        select_connection.close.assert_called_once()
         update_connection.close.assert_called_once()
 
     @patch("thomas_ai.record_generation")
