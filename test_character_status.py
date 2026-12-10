@@ -33,12 +33,14 @@ class CharacterStatusTests(unittest.TestCase):
 
     @patch("thomas_ai.record_generation")
     @patch("thomas_ai.cloudinary.uploader.upload")
+    @patch("thomas_ai.get_cloudinary_video")
     @patch("thomas_ai.get_character_replacement_status")
     @patch("thomas_ai.psycopg2.connect")
     def test_completed_character_replacement(
         self,
         mock_connect,
         mock_status,
+        mock_get_video,
         mock_upload,
         mock_record
     ):
@@ -59,6 +61,10 @@ class CharacterStatusTests(unittest.TestCase):
             "output": "https://example.com/result.mp4",
             "metrics": {"predict_time": 12}
         }
+        
+        mock_get_video.side_effect = thomas_ai.cloudinary.exceptions.NotFound(
+            "Video not found"
+                )
 
         mock_upload.return_value = {
             "secure_url": "https://cloudinary.com/result.mp4",
