@@ -3084,10 +3084,13 @@ class ImageRequest(BaseModel):
     confirmed_credits: int | None = None
     
 
+
 class CharacterReplaceRequest(BaseModel):
     video_public_id: str = Field(min_length=1)
     image_public_id: str = Field(min_length=1)
     resolution: str = "480p"
+    request_id: str = Field(min_length=36, max_length=36)
+    
     
 
 
