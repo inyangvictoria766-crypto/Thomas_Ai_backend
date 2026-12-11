@@ -3315,11 +3315,62 @@ def character_replacement_check(
         "duration": duration
     }
     
+
 @app.post("/character-replacement")
 def character_replacement(
     request: CharacterReplaceRequest,
     current_user: dict = Depends(get_authenticated_user)
 ):
+    ensure_character_request_table()
+
+    connection = psycopg2.connect(
+        os.getenv("DATABASE_URL")
+    )
+
+    try:
+        cursor = connection.cursor()
+
+        cursor.execute("""
+            INSERT INTO character_replacement_requests (
+                user_id,
+                request_id,
+                status
+            )
+            VALUES (%s, %s, 'pending')
+            ON CONFLICT (user_id, request_id) DO NOTHING
+            RETURNING id
+        """, (
+            current_user["user_id"],
+            request.request_id
+        ))
+
+        created = cursor.fetchone()
+
+        if created is None:
+            connection.rollback()
+
+            cursor.execute("""
+                SELECT status, generation_id
+                FROM character_replacement_requests
+                WHERE user_id = %s AND request_id = %s
+            """, (
+                current_user["user_id"],
+                request.request_id
+            ))
+
+            existing = cursor.fetchone()
+
+            return {
+                "status": existing[0],
+                "generation_id": existing[1],
+                "duplicate_request": True
+            }
+
+        connection.commit()
+
+    finally:
+        connection.close()
+
     video_url, duration = get_cloudinary_video(
         request.video_public_id
     )
@@ -3327,25 +3378,23 @@ def character_replacement(
     image_url = get_cloudinary_image(
         request.image_public_id
     )
-    
+
     if not video_url.startswith("https://"):
-        
         raise HTTPException(
             status_code=400,
             detail="Invalid video URL."
         )
 
     if not image_url.startswith("https://"):
-    
         raise HTTPException(
             status_code=400,
             detail="Invalid image URL."
         )
-    
 
     credits_required = calculate_character_replace_credits(
         duration
     )
+    
     
     if request.resolution != "480p":
         raise HTTPException(
