@@ -151,6 +151,34 @@ PROVIDER_FUNDING_CONFIG = {
 }
 
 
+def ensure_character_request_table():
+    connection = psycopg2.connect(
+        os.getenv("DATABASE_URL")
+    )
+
+    try:
+        cursor = connection.cursor()
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS character_replacement_requests (
+                id BIGSERIAL PRIMARY KEY,
+                user_id UUID NOT NULL,
+                request_id VARCHAR(36) NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                reservation_id UUID,
+                generation_id TEXT,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE (user_id, request_id)
+            )
+        """)
+
+        connection.commit()
+
+    finally:
+        connection.close()
+        
+
 def calculate_character_replace_credits(duration_seconds):
     from decimal import Decimal, ROUND_CEILING
 
