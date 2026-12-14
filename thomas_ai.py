@@ -881,19 +881,44 @@ def auth_login(data: EmailLoginRequest):
             connection.close()
 
 
+
 @app.post("/auth/google")
 def auth_google(data: GoogleLoginRequest):
     connection = None
+    cursor = None
 
     try:
         client_id = os.getenv("GOOGLE_CLIENT_ID")
 
         if not client_id:
-            raise HTTPException(500, "Google login is not configured.")
+            raise HTTPException(
+                500,
+                "Google login is not configured."
+            )
+
+        # Verify Google's identity token with a 10-second
+        # network timeout.
+        google_request = google_requests.Request()
+
+        def google_request_with_timeout(
+            url,
+            method="GET",
+            body=None,
+            headers=None,
+            **kwargs
+        ):
+            return google_request(
+                url,
+                method=method,
+                body=body,
+                headers=headers,
+                timeout=10,
+                **kwargs
+            )
 
         google_user = id_token.verify_oauth2_token(
             data.credential,
-            google_requests.Request(),
+            google_request_with_timeout,
             client_id
         )
 
@@ -901,10 +926,30 @@ def auth_google(data: GoogleLoginRequest):
         google_sub = google_user.get("sub")
         name = google_user.get("name", "Thomas AI User")
 
-        if not email or not google_sub or not google_user.get("email_verified"):
-            raise HTTPException(401, "Google account verification failed.")
+        if (
+            not email
+            or not google_sub
+            or not google_user.get("email_verified")
+        ):
+            raise HTTPException(
+                401,
+                "Google account verification failed."
+            )
 
-        connection = psycopg2.connect(os.getenv("DATABASE_URL"))
+        database_url = os.getenv("DATABASE_URL")
+
+        if not database_url:
+            raise HTTPException(
+                500,
+                "Database configuration is missing."
+            )
+
+        # Limit database connection waiting time.
+        connection = psycopg2.connect(
+            database_url,
+            connect_timeout=10
+        )
+
         cursor = connection.cursor()
 
         cursor.execute("""
@@ -917,41 +962,51 @@ def auth_google(data: GoogleLoginRequest):
         user = cursor.fetchone()
 
         if user:
+
             if user[2] != google_sub:
                 raise HTTPException(
-                     409,
-                     "An account with this email already exists. Log in first and link Google from account settings."
-             )
-
-            user_id = user[0]
-            credits = user[1]
-
-            cursor.execute("""
-                UPDATE app_users
-                SET google_sub = %s
-                WHERE user_id = %s;
-            """, (google_sub, user[0]))
+                    409,
+                    "An account with this email already exists. "
+                    "Log in first and link Google from account settings."
+                )
 
             user_id = user[0]
             credits = user[1]
 
         else:
+
             user_id = str(uuid.uuid4())
             credits = 0
 
             cursor.execute("""
                 INSERT INTO app_users (
-                    user_id, credits, name, email, google_sub
+                    user_id,
+                    credits,
+                    name,
+                    email,
+                    google_sub
                 )
                 VALUES (%s, 0, %s, %s, %s);
-            """, (user_id, name, email, google_sub))
+            """, (
+                user_id,
+                name,
+                email,
+                google_sub
+            ))
 
         result = create_auth_session(
-            cursor, user_id, credits
+            cursor,
+            user_id,
+            credits
         )
 
         connection.commit()
-        cursor.close()
+
+        print(
+            "GOOGLE AUTH SUCCESS:",
+            user_id,
+            flush=True
+        )
 
         return result
 
@@ -963,18 +1018,36 @@ def auth_google(data: GoogleLoginRequest):
     except ValueError:
         if connection:
             connection.rollback()
-        raise HTTPException(401, "Invalid Google identity token.")
+
+        raise HTTPException(
+            401,
+            "Invalid Google identity token."
+        )
 
     except Exception as error:
+
         if connection:
             connection.rollback()
 
-        print("GOOGLE AUTH ERROR:", repr(error), flush=True)
-        raise HTTPException(500, "Google login failed.")
+        print(
+            "GOOGLE AUTH ERROR:",
+            repr(error),
+            flush=True
+        )
+
+        raise HTTPException(
+            500,
+            "Google login failed."
+        )
 
     finally:
+
+        if cursor:
+            cursor.close()
+
         if connection:
             connection.close()
+            
 
 
 @app.post("/auth/link-google")
