@@ -2140,6 +2140,12 @@ def get_regional_pricing(request: Request):
 
     except Exception as e:
         print("REGIONAL PRICING ERROR:", repr(e))
+
+        if hasattr(e, "response") and e.response is not None:
+            
+            print("GEO RESPONSE STATUS:", e.response.status_code)
+            print("GEO RESPONSE BODY:", e.response.text[:500])
+
         country_code = None
         detection_status = "failed"
 
