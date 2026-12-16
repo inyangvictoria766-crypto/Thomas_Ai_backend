@@ -2358,7 +2358,12 @@ def buy_credits(
                 "amount": amount_to_charge,
                 "currency": payment_currency,
                 "reference": reference,
-                "callback_url": "https://thomas-ai-backend-1.onrender.com/payment-return",
+                "callback_url": (
+    os.getenv(
+        "ACTIVE_BACKEND_URL",
+        "https://thomas-ai-backend-2.onrender.com"
+    ).rstrip("/") + "/payment-return"
+),
                 "metadata": {
                     "user_id": str(current_user["user_id"]),
                     "package": package_name,
