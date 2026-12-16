@@ -3237,10 +3237,12 @@ class CharacterReplaceRequest(BaseModel):
     
 
 
+
 def submit_character_replacement(
     video_url,
     image_url,
-    resolution="480p"
+    resolution="480p",
+    seed=None
 ):
     import os
     import requests
@@ -3253,21 +3255,24 @@ def submit_character_replacement(
     if resolution != "480p":
         raise ValueError("Only 480p is currently supported.")
 
+    input_data = {
+        "video": video_url,
+        "character_image": image_url,
+        "resolution": "480",
+        "go_fast": True,
+        "merge_audio": True
+    }
+
+    if seed is not None:
+        input_data["seed"] = int(seed)
+
     response = requests.post(
         "https://api.replicate.com/v1/models/wan-video/wan-2.2-animate-replace/predictions",
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json"
         },
-        json={
-            "input": {
-                "video": video_url,
-                "character_image": image_url,
-                "resolution": "480",
-                "go_fast": True,
-                "merge_audio": True
-            }
-        },
+        json={"input": input_data},
         timeout=60
     )
 
