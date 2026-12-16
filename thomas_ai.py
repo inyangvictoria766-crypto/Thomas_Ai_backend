@@ -2201,45 +2201,41 @@ def buy_credits(
     # 1. DETECT CUSTOMER COUNTRY ON THE SERVER
     # -----------------------------------------
 
+    
     raw_ip = request.headers.get("cf-connecting-ip")
 
-    if not raw_ip:
-        raise HTTPException(
-            status_code=503,
-            detail="Could not verify your location. Please try again."
-        )
+    country_code = None
 
     try:
-        client_ip = str(
-            ipaddress.ip_address(raw_ip.strip())
-        )
+        if raw_ip:
+            client_ip = str(
+                ipaddress.ip_address(raw_ip.strip())
+            )
 
-        if not ipaddress.ip_address(client_ip).is_global:
-            raise ValueError("Invalid public IP address.")
+            if not ipaddress.ip_address(client_ip).is_global:
+                
+                raise ValueError("Invalid public IP address.")
 
-        geo_response = requests.get(
-            f"https://ipwho.is/{client_ip}",
-            timeout=5
-        )
-        geo_response.raise_for_status()
+            geo_response = requests.get(
+                f"https://ipwho.is/{client_ip}",
+                timeout=5
+            )
+            geo_response.raise_for_status()
 
-        geo_data = geo_response.json()
+            geo_data = geo_response.json()
 
-        if not geo_data.get("success"):
-            raise ValueError("Country detection failed.")
+            if geo_data.get("success"):
+                detected_code = (
+                    geo_data.get("country_code") or ""
+                ).upper()
 
-        country_code = (
-            geo_data.get("country_code") or ""
-        ).upper()
+                if len(detected_code) == 2:
+                    country_code = detected_code
 
-        if len(country_code) != 2:
-            raise ValueError("Invalid country code.")
+    except Exception as e:
+        print("BUY CREDITS COUNTRY DETECTION ERROR:", repr(e))
+        country_code = None
 
-    except Exception:
-        raise HTTPException(
-            status_code=503,
-            detail="Could not verify your country. Please try again."
-        )
 
     # -----------------------------------------
     # 2. SELECT PRICING FROM DETECTED COUNTRY
