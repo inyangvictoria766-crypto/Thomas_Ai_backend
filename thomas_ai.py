@@ -2298,7 +2298,7 @@ def buy_credits(
     # 2. SELECT PRICING FROM DETECTED COUNTRY
     # -----------------------------------------
 
-    if country_code == "NG":
+    if pricing_region == "NG":
         package = CREDIT_PACKAGES.get(package_name)
 
         if not package:
