@@ -186,11 +186,11 @@ def calculate_character_replace_credits(duration_seconds):
 
 
     
-
 class CreditPurchaseRequest(BaseModel):
     package: str
     email: EmailStr
-    currency: str = "NGN"
+    pricing_region: str
+
     
 class EmailRegisterRequest(BaseModel):
     name: str
