@@ -2109,6 +2109,7 @@ def debug_ip(request: Request):
 @app.get("/regional-pricing")
 def get_regional_pricing(request: Request):
     raw_ip = request.headers.get("cf-connecting-ip")
+    print("PRICING IP HEADER:", repr(raw_ip))
 
     country_code = None
     detection_status = "unavailable"
