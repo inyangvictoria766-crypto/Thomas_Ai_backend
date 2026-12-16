@@ -41,6 +41,18 @@ cloudinary.config(
     api_secret=os.getenv("CLOUDINARY_API_SECRET"),
     secure=True
 )
+
+@app.get("/app-config")
+def get_app_config():
+    active_backend_url = os.getenv(
+        "ACTIVE_BACKEND_URL",
+        "https://thomas-ai-backend-2.onrender.com"
+    ).rstrip("/")
+
+    return {
+        "backend_url": active_backend_url
+    }
+    
 #credits costs 
 CREDIT_COSTS = {
     "low": 1,
