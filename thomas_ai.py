@@ -2104,58 +2104,48 @@ def debug_ip(request: Request):
         )
 }
     
+
 @app.get("/regional-pricing")
 def get_regional_pricing(request: Request):
-    # Use the client IP supplied by Render's Cloudflare edge.
     raw_ip = request.headers.get("cf-connecting-ip")
 
     country_code = None
     detection_status = "unavailable"
 
     try:
-        client_ip = None
-
         if raw_ip:
             client_ip = str(
                 ipaddress.ip_address(raw_ip.strip())
             )
 
-        if client_ip and ipaddress.ip_address(client_ip).is_global:
-            geo_response = requests.get(
-                f"https://ipwho.is/{client_ip}",
-                timeout=5
-            )
-            geo_response.raise_for_status()
+            if ipaddress.ip_address(client_ip).is_global:
+                geo_response = requests.get(
+                    f"https://ipwho.is/{client_ip}",
+                    timeout=5
+                )
+                geo_response.raise_for_status()
 
-            geo_data = geo_response.json()
+                geo_data = geo_response.json()
 
-            if geo_data.get("success"):
-                country_code = (
-                    geo_data.get("country_code") or ""
-                ).upper()
+                if geo_data.get("success"):
+                    detected_code = (
+                        geo_data.get("country_code") or ""
+                    ).upper()
 
-                if len(country_code) == 2:
-                    detection_status = "success"
-                else:
-                    country_code = None
+                    if len(detected_code) == 2:
+                        country_code = detected_code
+                        detection_status = "success"
 
-    
     except Exception as e:
         print("REGIONAL PRICING ERROR:", repr(e))
         country_code = None
-    
-    # display pricing, not international pricing.
+        detection_status = "failed"
 
-    # Use Nigerian pricing only when Nigeria is positively detected.
-# Unknown countries use international USD pricing.
+    # Nigeria only when positively detected.
+    # Unknown countries use international pricing.
+    is_nigeria = country_code == "NG"
 
-is_nigeria = country_code == "NG"
-
-
-
-    
     if is_nigeria:
-        
         packages = CREDIT_PACKAGES
         pricing_region = "NG"
 
@@ -2171,7 +2161,7 @@ is_nigeria = country_code == "NG"
                     Decimal("1"),
                     rounding=ROUND_HALF_UP
                 )
-             )
+            )
 
             packages[name] = {
                 **package,
@@ -2194,7 +2184,8 @@ is_nigeria = country_code == "NG"
             else INTERNATIONAL_USD_TO_NGN_RATE
         ),
         "packages": packages
-}
+    }
+        
                 
 # buying credits 
 
