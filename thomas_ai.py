@@ -2146,10 +2146,10 @@ def get_regional_pricing(request: Request):
     
     # display pricing, not international pricing.
 
-    is_nigeria = (
-        country_code == "NG"
-        or country_code is None
-    )
+    # Use Nigerian pricing only when Nigeria is positively detected.
+# Unknown countries use international USD pricing.
+
+is_nigeria = country_code == "NG"
 
 
 
