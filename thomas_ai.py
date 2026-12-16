@@ -2230,39 +2230,68 @@ def buy_credits(
     # -----------------------------------------
 
     
-    raw_ip = request.headers.get("cf-connecting-ip")
+    # -----------------------------------------
+    # 1. VALIDATE SIGNED PRICING CONFIRMATION
+    # -----------------------------------------
 
-    country_code = None
+    pricing_secret = os.getenv("PRICING_SIGNING_SECRET")
+
+    if not pricing_secret:
+        raise HTTPException(
+            status_code=503,
+            detail="Pricing service unavailable."
+        )
 
     try:
-        if raw_ip:
-            client_ip = str(
-                ipaddress.ip_address(raw_ip.strip())
-            )
+        token_parts = data.pricing_token.split(":")
 
-            if not ipaddress.ip_address(client_ip).is_global:
-                
-                raise ValueError("Invalid public IP address.")
+        if len(token_parts) != 4:
+            raise ValueError("Invalid pricing token.")
 
-            geo_response = requests.get(
-                f"https://ipwho.is/{client_ip}",
-                timeout=5
-            )
-            geo_response.raise_for_status()
+        issued_at, token_region, token_country, signature = token_parts
 
-            geo_data = geo_response.json()
+        pricing_payload = (
+            f"{issued_at}:{token_region}:{token_country}"
+        )
 
-            if geo_data.get("success"):
-                detected_code = (
-                    geo_data.get("country_code") or ""
-                ).upper()
+        expected_signature = hmac.new(
+            pricing_secret.encode("utf-8"),
+            pricing_payload.encode("utf-8"),
+            hashlib.sha256
+        ).hexdigest()
 
-                if len(detected_code) == 2:
-                    country_code = detected_code
+        if not hmac.compare_digest(
+            signature,
+            expected_signature
+        ):
+            raise ValueError("Invalid pricing signature.")
 
-    except Exception as e:
-        print("BUY CREDITS COUNTRY DETECTION ERROR:", repr(e))
-        country_code = None
+        issued_at = int(issued_at)
+        current_time = int(time.time())
+
+        if issued_at > current_time + 60:
+            raise ValueError("Invalid pricing timestamp.")
+
+        if current_time - issued_at > 900:
+            raise ValueError("Pricing confirmation expired.")
+
+        if token_region not in ("NG", "INTERNATIONAL"):
+            raise ValueError("Invalid pricing region.")
+
+        if data.pricing_region != token_region:
+            raise ValueError("Pricing region mismatch.")
+
+        if (token_country == "NG") != (token_region == "NG"):
+            raise ValueError("Pricing country mismatch.")
+
+        pricing_region = token_region
+        country_code = None if token_country == "XX" else token_country
+
+    except Exception:
+        raise HTTPException(
+            status_code=400,
+            detail="Pricing confirmation is invalid or expired. Please reload the store."
+        )
 
 
     # -----------------------------------------
