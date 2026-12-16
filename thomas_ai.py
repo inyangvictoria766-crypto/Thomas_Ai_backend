@@ -190,6 +190,7 @@ class CreditPurchaseRequest(BaseModel):
     package: str
     email: EmailStr
     pricing_region: str
+    pricing_token: str
 
     
 class EmailRegisterRequest(BaseModel):
