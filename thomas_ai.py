@@ -2170,6 +2170,32 @@ def get_regional_pricing(request: Request):
 
         pricing_region = "INTERNATIONAL"
 
+        # -----------------------------------------
+    # GENERATE SIGNED PRICING CONFIRMATION
+    # -----------------------------------------
+
+    pricing_secret = os.getenv("PRICING_SIGNING_SECRET")
+
+    if not pricing_secret:
+        raise HTTPException(
+            status_code=503,
+            detail="Pricing service unavailable."
+        )
+
+    issued_at = int(time.time())
+
+    pricing_payload = (
+        f"{issued_at}:{pricing_region}:{country_code or 'XX'}"
+    )
+
+    pricing_signature = hmac.new(
+        pricing_secret.encode("utf-8"),
+        pricing_payload.encode("utf-8"),
+        hashlib.sha256
+    ).hexdigest()
+
+    pricing_token = f"{pricing_payload}:{pricing_signature}"
+
     return {
         "status": "success",
         "detection_status": detection_status,
@@ -2183,9 +2209,10 @@ def get_regional_pricing(request: Request):
             None if is_nigeria
             else INTERNATIONAL_USD_TO_NGN_RATE
         ),
+        "pricing_token": pricing_token,
         "packages": packages
     }
-        
+    
                 
 # buying credits 
 
