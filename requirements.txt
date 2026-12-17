@@ -10,3 +10,4 @@ cloudinary
 pwdlib[argon2]
 google-auth
 email-validator
+scenedetect[opencv]
