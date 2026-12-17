@@ -517,7 +517,13 @@ async def _run() -> dict:
 
                 gen_url = result["video_url"]
             await asyncio.to_thread(_download, gen_url, seg_out)  
-            return seg_out  
+            return {
+                 "file": seg_out,
+                 "prediction_id": result["prediction_id"],
+                "metrics": result["metrics"],
+                "start_seconds": start_s,
+                "end_seconds": end_s
+            }
 
         rendered_shots = list(  
             await asyncio.gather(  
