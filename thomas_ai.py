@@ -242,7 +242,12 @@ def _extract_url(payload: dict) -> str:
     raise ValueError(f"Missing output URL in prediction response: {payload}")  
 
 def _submit_and_poll(clip_url: str) -> str:  
-    created = submit_character_replacement(clip_url, image_url, resolution)  
+    created = submit_character_replacement(
+    clip_url,
+    image_url,
+    resolution,
+    seed=12345
+    ) 
     direct = created.get("output_url") or created.get("video_url") or created.get("output")  
     if isinstance(direct, str) and direct.startswith("http"):  
         return direct  
