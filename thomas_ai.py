@@ -3963,6 +3963,118 @@ def character_replacement_check(
     
 
 
+def run_character_replacement_worker(
+    video_url,
+    image_url,
+    generation_id,
+    user_id,
+    reservation_id,
+    duration,
+    resolution="480p"
+):
+    connection = None
+
+    try:
+        connection = psycopg2.connect(
+            os.getenv("DATABASE_URL")
+        )
+
+        with connection:
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    UPDATE character_replacement_jobs
+                    SET status = 'generating'
+                    WHERE generation_id = %s
+                """, (generation_id,))
+
+    finally:
+        if connection:
+            connection.close()
+
+    try:
+        result = create_consistent_character_replacement(
+            video_url=video_url,
+            image_url=image_url,
+            generation_id=generation_id,
+            resolution=resolution
+        )
+
+        final_video_url = result.get("video_url")
+
+        if not final_video_url:
+            raise ValueError("Worker returned no final video URL.")
+
+        connection = psycopg2.connect(
+            os.getenv("DATABASE_URL")
+        )
+
+        try:
+            with connection:
+                with connection.cursor() as cursor:
+                    cursor.execute("""
+                        UPDATE character_replacement_jobs
+                        SET
+                            status = 'completed',
+                            result_video_url = %s,
+                            provider_usage = %s::jsonb,
+                            output_duration = %s,
+                            finalization_status = 'pending',
+                            finalization_updated_at = NOW()
+                        WHERE generation_id = %s
+                    """, (
+                        final_video_url,
+                        json.dumps({
+                            "segment_count": result.get("segment_count", 1),
+                            "was_split": result.get("was_split", False),
+                            "accounting_status": "pending_cost_verification"
+                        }),
+                        duration,
+                        generation_id
+                    ))
+        finally:
+            connection.close()
+
+    except Exception as exc:
+        print(
+            "CHARACTER REPLACEMENT WORKER FAILED:",
+            generation_id,
+            str(exc)
+        )
+
+        connection = psycopg2.connect(
+            os.getenv("DATABASE_URL")
+        )
+
+        try:
+            with connection:
+                with connection.cursor() as cursor:
+                    cursor.execute("""
+                        UPDATE character_replacement_jobs
+                        SET
+                            status = 'error',
+                            finalization_status = 'failed',
+                            finalization_updated_at = NOW()
+                        WHERE generation_id = %s
+                    """, (generation_id,))
+        finally:
+            connection.close()
+
+        try:
+            refund_credits(
+                user_id,
+                reservation_id,
+                "480p",
+                "character_replacement"
+            )
+        except Exception as refund_error:
+            print("REFUND ERROR:", str(refund_error))
+
+        try:
+            release_provider_budget(reservation_id)
+        except Exception as budget_error:
+            print("BUDGET RELEASE ERROR:", str(budget_error))
+                            
+
 @app.post("/character-replacement")
 def character_replacement(
     request: CharacterReplaceRequest,
