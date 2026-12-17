@@ -191,6 +191,7 @@ def create_consistent_character_replacement(
 video_url: str,
 image_url: str,
 generation_id: str,
+duration: float,
 resolution: str = "480p",
 min_scene_sec: float = 0.8,
 max_concurrency: int = 3,
