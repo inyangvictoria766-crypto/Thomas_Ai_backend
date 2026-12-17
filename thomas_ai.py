@@ -629,9 +629,12 @@ async def _run() -> dict:
                     _upload_video, seg_in, "character_replacement_temp_splits", cleanup_temp_cloudinary  
                 )  
                 result = await asyncio.to_thread(
-                  _submit_and_poll,
-                  seg_cloud_url
-                )
+                    _submit_and_poll,
+                    seg_cloud_url,
+                    index,
+                    start_s,
+                    end_s
+                        )
 
                 gen_url = result["video_url"]
             await asyncio.to_thread(_download, gen_url, seg_out)  
