@@ -30,6 +30,15 @@ from decimal import Decimal, ROUND_HALF_UP
 from pydantic import BaseModel
 import ipaddress
 from fastapi.responses import HTMLResponse
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import urllib.request
+
+from scenedetect import AdaptiveDetector, open_video, SceneManager
 password_hash = PasswordHash.recommended()
 
 
