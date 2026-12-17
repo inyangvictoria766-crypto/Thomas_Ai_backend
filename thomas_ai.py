@@ -463,7 +463,6 @@ def _stitch_shots_fast(
             "-c:v", "copy",
             "-c:a", "aac",
             "-b:a", "128k",
-            "-shortest",
             "-movflags", "+faststart",
             out_file,
         ],
