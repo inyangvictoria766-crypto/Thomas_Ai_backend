@@ -163,7 +163,321 @@ PROVIDER_FUNDING_CONFIG = {
 }
 
 
-        
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+import urllib.request
+from scenedetect import AdaptiveDetector, open_video, SceneManager
+
+def create_consistent_character_replacement(
+video_url: str,
+image_url: str,
+resolution: str = "480p",
+min_scene_sec: float = 0.8,
+max_concurrency: int = 3,
+poll_interval_sec: float = 3.0,
+max_wait_sec: float = 300.0,
+cleanup_temp_cloudinary: bool = False,
+) -> dict:
+"""
+Fast standalone character replacement with scene-cut splitting:
+1. Downloads source video and detects scene cuts via PySceneDetect.
+2. If cuts exist, slices shots quickly, uploads to Cloudinary, submits & polls
+Replicate concurrently, stitches shots directly (preserving merge_audio),
+and uploads the final MP4.
+3. Only normalizes mismatched shots before stitching if dimensions/FPS differ.
+Returns {"video_url": final_url, "was_split": bool, "segment_count": int}.
+"""
+import os
+import cloudinary
+import cloudinary.uploader
+
+cloudinary.config(  
+    cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME"),  
+    api_key=os.getenv("CLOUDINARY_API_KEY"),  
+    api_secret=os.getenv("CLOUDINARY_API_SECRET"),  
+)  
+
+temp_cloudinary_public_ids: list[str] = []  
+
+def _run_ffmpeg(cmd: list[str], step_name: str) -> None:  
+    proc = subprocess.run(  
+        cmd,  
+        stdout=subprocess.DEVNULL,  
+        stderr=subprocess.PIPE,  
+        text=True,  
+    )  
+    if proc.returncode != 0:  
+        err_tail = (proc.stderr or "")[-800:]  
+        raise RuntimeError(f"FFmpeg failed during {step_name}: {err_tail}")  
+
+def _download(url: str, dest: str) -> None:  
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})  
+    with urllib.request.urlopen(req, timeout=120) as resp, open(dest, "wb") as out:  
+        shutil.copyfileobj(resp, out)  
+
+def _upload_video(local_path: str, folder: str, track_for_cleanup: bool = False) -> str:  
+    uploaded = cloudinary.uploader.upload(  
+        local_path,  
+        resource_type="video",  
+        folder=folder,  
+    )  
+    sec_url = uploaded.get("secure_url")  
+    if not sec_url:  
+        raise ValueError(f"Cloudinary upload missing secure_url: {uploaded}")  
+    if track_for_cleanup and uploaded.get("public_id"):  
+        temp_cloudinary_public_ids.append(uploaded["public_id"])  
+    return sec_url  
+
+def _extract_url(payload: dict) -> str:  
+    output = payload.get("output")  
+    if isinstance(output, list) and output:  
+        output = output[0]  
+    if isinstance(output, str) and output.startswith("http"):  
+        return output  
+    raise ValueError(f"Missing output URL in prediction response: {payload}")  
+
+def _submit_and_poll(clip_url: str) -> str:  
+    created = submit_character_replacement(clip_url, image_url, resolution)  
+    direct = created.get("output_url") or created.get("video_url") or created.get("output")  
+    if isinstance(direct, str) and direct.startswith("http"):  
+        return direct  
+
+    pred_id = created.get("id")  
+    if not pred_id:  
+        raise ValueError(f"No prediction id returned: {created}")  
+
+    elapsed = 0.0  
+    consecutive_poll_errors = 0  
+    max_consecutive_poll_errors = 5  
+
+    while elapsed <= max_wait_sec:  
+        try:  
+            state = get_character_replacement_status(pred_id)  
+            consecutive_poll_errors = 0  
+        except Exception as poll_err:  
+            consecutive_poll_errors += 1  
+            if consecutive_poll_errors >= max_consecutive_poll_errors:  
+                raise RuntimeError(  
+                    f"Polling failed {consecutive_poll_errors} times for {pred_id}: {poll_err}"  
+                ) from poll_err  
+            time.sleep(poll_interval_sec)  
+            elapsed += poll_interval_sec  
+            continue  
+
+        status = (state.get("status") or "").lower()  
+        if status == "succeeded":  
+            return _extract_url(state)  
+        if status in {"failed", "canceled", "cancelled"}:  
+            raise RuntimeError(state.get("error") or f"Prediction {pred_id} {status}")  
+
+        time.sleep(poll_interval_sec)  
+        elapsed += poll_interval_sec  
+
+    raise TimeoutError(f"Prediction {pred_id} timed out after {max_wait_sec}s")  
+
+def _detect_segments(local_video: str) -> list[tuple[float, float]]:  
+    video = open_video(local_video)  
+    manager = SceneManager()  
+    manager.add_detector(AdaptiveDetector())  
+    manager.detect_scenes(video)  
+    scenes = manager.get_scene_list()  
+    if len(scenes) <= 1:  
+        return []  
+
+    segments: list[tuple[float, float]] = []  
+    for start_tc, end_tc in scenes:  
+        s = start_tc.get_seconds()  
+        e = end_tc.get_seconds()  
+        if e - s <= 0.05:  
+            continue  
+        if segments and (e - s) < min_scene_sec:  
+            prev_s, _ = segments[-1]  
+            segments[-1] = (prev_s, e)  
+        else:  
+            segments.append((s, e))  
+    return segments if len(segments) > 1 else []  
+
+def _slice_clip_fast(src: str, dst: str, start_s: float, end_s: float) -> None:  
+    dur = max(0.2, end_s - start_s)  
+    try:  
+        _run_ffmpeg(  
+            [  
+                "ffmpeg", "-y",  
+                "-ss", f"{start_s:.3f}",  
+                "-i", src,  
+                "-t", f"{dur:.3f}",  
+                "-c", "copy",  
+                dst,  
+            ],  
+            step_name="slice_clip_fast",  
+        )  
+    except Exception:  
+        # Fallback to fast re-encode if stream copy hits non-keyframe cut issues  
+        _run_ffmpeg(  
+            [  
+                "ffmpeg", "-y",  
+                "-ss", f"{start_s:.3f}",  
+                "-i", src,  
+                "-t", f"{dur:.3f}",  
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",  
+                "-c:a", "aac", "-b:a", "128k",  
+                dst,  
+            ],  
+            step_name="slice_clip_fallback",  
+        )  
+
+def _probe_stream_info(video_path: str) -> tuple[int, int, str]:  
+    proc = subprocess.run(  
+        [  
+            "ffprobe",  
+            "-v", "error",  
+            "-select_streams", "v:0",  
+            "-show_entries", "stream=width,height,r_frame_rate",  
+            "-of", "csv=p=0:s=,",  
+            video_path,  
+        ],  
+        stdout=subprocess.PIPE,  
+        stderr=subprocess.PIPE,  
+        text=True,  
+    )  
+    if proc.returncode == 0 and proc.stdout.strip():  
+        parts = proc.stdout.strip().split(",")  
+        if len(parts) >= 3:  
+            w = int(parts[0]) - (int(parts[0]) % 2)  
+            h = int(parts[1]) - (int(parts[1]) % 2)  
+            fps = parts[2] if "/" in parts[2] or parts[2].isdigit() else "30"  
+            return max(2, w), max(2, h), fps  
+    return 480, 854, "30"  
+
+def _stitch_shots_fast(shot_files: list[str], out_file: str) -> None:  
+    work_dir = Path(out_file).parent  
+    specs = [_probe_stream_info(p) for p in shot_files]  
+    base_w, base_h, base_fps = specs[0]  
+    all_match = all(spec == (base_w, base_h, base_fps) for spec in specs)  
+
+    files_to_concat = shot_files  
+    if not all_match:  
+        normalized_files: list[str] = []  
+        for idx, shot in enumerate(shot_files):  
+            norm_path = str(work_dir / f"norm_{idx:02d}.mp4")  
+            vf = (  
+                f"scale={base_w}:{base_h}:force_original_aspect_ratio=decrease,"  
+                f"pad={base_w}:{base_h}:(ow-iw)/2:(oh-ih)/2,"  
+                f"fps={base_fps},format=yuv420p"  
+            )  
+            _run_ffmpeg(  
+                [  
+                    "ffmpeg", "-y",  
+                    "-i", shot,  
+                    "-vf", vf,  
+                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22",  
+                    "-c:a", "aac", "-b:a", "128k",  
+                    norm_path,  
+                ],  
+                step_name=f"normalize_shot_{idx}",  
+            )  
+            normalized_files.append(norm_path)  
+        files_to_concat = normalized_files  
+
+    list_file = work_dir / "shots.txt"  
+    with open(list_file, "w", encoding="utf-8") as fh:  
+        for p in files_to_concat:  
+            safe = Path(p).resolve().as_posix().replace("'", "'\\''")  
+            fh.write(f"file '{safe}'\n")  
+
+    try:  
+        _run_ffmpeg(  
+            [  
+                "ffmpeg", "-y",  
+                "-f", "concat", "-safe", "0",  
+                "-i", str(list_file),  
+                "-c", "copy",  
+                out_file,  
+            ],  
+            step_name="concat_copy",  
+        )  
+    except Exception:  
+        # Re-encode cleanly if direct concat fails on stream parameters  
+        _run_ffmpeg(  
+            [  
+                "ffmpeg", "-y",  
+                "-f", "concat", "-safe", "0",  
+                "-i", str(list_file),  
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22",  
+                "-c:a", "aac", "-b:a", "128k",  
+                out_file,  
+            ],  
+            step_name="concat_reencode",  
+        )  
+
+async def _run() -> dict:  
+    tmp_dir = tempfile.mkdtemp(prefix="char_split_fast_")  
+    try:  
+        tmp_path = Path(tmp_dir)  
+        orig_local = str(tmp_path / "source.mp4")  
+        await asyncio.to_thread(_download, video_url, orig_local)  
+
+        segments = await asyncio.to_thread(_detect_segments, orig_local)  
+        if not segments:  
+            final_url = await asyncio.to_thread(_submit_and_poll, video_url)  
+            return {"video_url": final_url, "was_split": False, "segment_count": 1}  
+
+        sem = asyncio.Semaphore(max_concurrency)  
+
+        async def _process_shot(idx: int, start_s: float, end_s: float) -> str:  
+            seg_in = str(tmp_path / f"seg_{idx:02d}_in.mp4")  
+            seg_out = str(tmp_path / f"seg_{idx:02d}_out.mp4")  
+            await asyncio.to_thread(_slice_clip_fast, orig_local, seg_in, start_s, end_s)  
+
+            async with sem:  
+                seg_cloud_url = await asyncio.to_thread(  
+                    _upload_video, seg_in, "character_replacement_temp_splits", cleanup_temp_cloudinary  
+                )  
+                gen_url = await asyncio.to_thread(_submit_and_poll, seg_cloud_url)  
+
+            await asyncio.to_thread(_download, gen_url, seg_out)  
+            return seg_out  
+
+        rendered_shots = list(  
+            await asyncio.gather(  
+                *(_process_shot(i, s, e) for i, (s, e) in enumerate(segments))  
+            )  
+        )  
+
+        final_local = str(tmp_path / "final_output.mp4")  
+        await asyncio.to_thread(_stitch_shots_fast, rendered_shots, final_local)  
+        final_url = await asyncio.to_thread(  
+            _upload_video, final_local, "character_replacement_outputs", False  
+        )  
+
+        return {  
+            "video_url": final_url,  
+            "was_split": True,  
+            "segment_count": len(segments),  
+        }  
+    finally:  
+        shutil.rmtree(tmp_dir, ignore_errors=True)  
+        if cleanup_temp_cloudinary and temp_cloudinary_public_ids:  
+            for pub_id in temp_cloudinary_public_ids:  
+                try:  
+                    cloudinary.uploader.destroy(pub_id, resource_type="video")  
+                except Exception:  
+                    pass  
+
+try:  
+    asyncio.get_running_loop()  
+except RuntimeError:  
+    return asyncio.run(_run())  
+
+with ThreadPoolExecutor(max_workers=1) as pool:  
+    return pool.submit(asyncio.run, _run()).result()
+
+
 
 def calculate_character_replace_credits(duration_seconds):
     from decimal import Decimal, ROUND_CEILING
