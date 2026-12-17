@@ -606,9 +606,11 @@ async def _run() -> dict:
         if not segments:  
             result = await asyncio.to_thread(
                 _submit_and_poll,
-                video_url
+                video_url,
+                  0,
+                0.0,
+                 duration
             )
-
         return {
             "video_url": result["video_url"],
             "was_split": False,
