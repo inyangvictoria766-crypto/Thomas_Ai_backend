@@ -187,30 +187,31 @@ import time
 import urllib.request
 from scenedetect import AdaptiveDetector, open_video, SceneManager
 
+
 def create_consistent_character_replacement(
-video_url: str,
-image_url: str,
-generation_id: str,
-duration: float,
-resolution: str = "480p",
-min_scene_sec: float = 0.8,
-max_concurrency: int = 3,
-poll_interval_sec: float = 3.0,
-max_wait_sec: float = 300.0,
-cleanup_temp_cloudinary: bool = False,
+    video_url: str,
+    image_url: str,
+    generation_id: str,
+    duration: float,
+    resolution: str = "480p",
+    min_scene_sec: float = 0.8,
+    max_concurrency: int = 3,
+    poll_interval_sec: float = 3.0,
+    max_wait_sec: float = 300.0,
+    cleanup_temp_cloudinary: bool = False,
 ) -> dict:
-"""
-Fast standalone character replacement with scene-cut splitting:
-1. Downloads source video and detects scene cuts via PySceneDetect.
-2. If cuts exist, slices shots quickly, uploads to Cloudinary, submits & polls
-Replicate concurrently, stitches shots directly (preserving merge_audio),
-and uploads the final MP4.
-3. Only normalizes mismatched shots before stitching if dimensions/FPS differ.
-Returns {"video_url": final_url, "was_split": bool, "segment_count": int}.
-"""
-import os
-import cloudinary
-import cloudinary.uploader
+    """
+    Fast standalone character replacement with scene-cut splitting:
+    1. Downloads source video and detects scene cuts via PySceneDetect.
+    2. If cuts exist, slices shots quickly, uploads to Cloudinary, submits & polls
+    Replicate concurrently, stitches shots directly, and uploads the final MP4.
+    3. Only normalizes mismatched shots before stitching if dimensions/FPS differ.
+    Returns {"video_url": final_url, "was_split": bool, "segment_count": int}.
+    """
+    import os
+    import cloudinary
+    import cloudinary.uploader
+    
 
 cloudinary.config(  
     cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME"),  
