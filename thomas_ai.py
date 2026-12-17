@@ -255,59 +255,174 @@ def _extract_url(payload: dict) -> str:
         return output  
     raise ValueError(f"Missing output URL in prediction response: {payload}")  
 
-def _submit_and_poll(clip_url: str) -> dict:
-    created = submit_character_replacement(
-        clip_url,
-        image_url,
-        resolution,
-        seed=12345
-    )
 
-    pred_id = created.get("id")
+def _save_segment(
+    segment_index,
+    start_seconds,
+    end_seconds,
+    status,
+    prediction_id=None,
+    output_url=None,
+    error=None
+):
+    connection = psycopg2.connect(os.getenv("DATABASE_URL"))
 
-    if not pred_id:
-        raise ValueError("Replicate returned no prediction ID.")
+    try:
+        with connection:
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    INSERT INTO character_replacement_segments (
+                        generation_id,
+                        segment_index,
+                        start_seconds,
+                        end_seconds,
+                        prediction_id,
+                        status,
+                        output_url,
+                        error,
+                        updated_at
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                    ON CONFLICT (generation_id, segment_index)
+                    DO UPDATE SET
+                        prediction_id = COALESCE(
+                            EXCLUDED.prediction_id,
+                            character_replacement_segments.prediction_id
+                        ),
+                        status = EXCLUDED.status,
+                        output_url = EXCLUDED.output_url,
+                        error = EXCLUDED.error,
+                        updated_at = NOW()
+                """, (
+                    generation_id,
+                    segment_index,
+                    start_seconds,
+                    end_seconds,
+                    prediction_id,
+                    status,
+                    output_url,
+                    error
+                ))
+    finally:
+        connection.close()
 
-    elapsed = 0.0
-    consecutive_poll_errors = 0
 
-    while elapsed <= max_wait_sec:
-        try:
-            state = get_character_replacement_status(pred_id)
-            consecutive_poll_errors = 0
+def _submit_and_poll(
+    clip_url: str,
+    segment_index=None,
+    start_seconds=0.0,
+    end_seconds=0.0
+) -> dict:
 
-        except Exception as poll_err:
-            consecutive_poll_errors += 1
+    if segment_index is not None:
+        _save_segment(
+            segment_index,
+            start_seconds,
+            end_seconds,
+            "pending"
+        )
 
-            if consecutive_poll_errors >= 5:
+    try:
+        created = submit_character_replacement(
+            clip_url,
+            image_url,
+            resolution,
+            seed=12345
+        )
+
+        pred_id = created.get("id")
+
+        if not pred_id:
+            raise ValueError(
+                "Replicate did not return a prediction ID."
+            )
+
+        if segment_index is not None:
+            _save_segment(
+                segment_index,
+                start_seconds,
+                end_seconds,
+                "processing",
+                prediction_id=pred_id
+            )
+
+        elapsed = 0.0
+        consecutive_poll_errors = 0
+
+        while elapsed <= max_wait_sec:
+
+            try:
+                state = get_character_replacement_status(pred_id)
+                consecutive_poll_errors = 0
+
+            except Exception as poll_err:
+                consecutive_poll_errors += 1
+
+                if consecutive_poll_errors >= 5:
+                    raise RuntimeError(
+                        f"Repeated Replicate polling errors: {poll_err}"
+                    )
+
+                time.sleep(poll_interval_sec)
+                elapsed += poll_interval_sec
+                continue
+
+            status = (state.get("status") or "").lower()
+
+            if status == "succeeded":
+
+                output_url = _extract_url(state)
+
+                if not output_url:
+                    raise ValueError(
+                        "Replicate completed without an output URL."
+                    )
+
+                metrics = state.get("metrics") or {}
+
+                if segment_index is not None:
+                    _save_segment(
+                        segment_index,
+                        start_seconds,
+                        end_seconds,
+                        "completed",
+                        prediction_id=pred_id,
+                        output_url=output_url
+                    )
+
+                return {
+                    "prediction_id": pred_id,
+                    "video_url": output_url,
+                    "metrics": metrics
+                }
+
+            if status in {"failed", "canceled", "cancelled"}:
                 raise RuntimeError(
-                    f"Polling failed for {pred_id}: {poll_err}"
-                ) from poll_err
+                    f"Replicate prediction {pred_id} ended with "
+                    f"status {status}: {state.get('error')}"
+                )
 
             time.sleep(poll_interval_sec)
             elapsed += poll_interval_sec
-            continue
 
-        status = (state.get("status") or "").lower()
+        raise TimeoutError(
+            f"Prediction {pred_id} timed out."
+        )
 
-        if status == "succeeded":
-            return {
-                "prediction_id": pred_id,
-                "video_url": _extract_url(state),
-                "metrics": state.get("metrics") or {},
-            }
+    except Exception as exc:
 
-        if status in {"failed", "canceled", "cancelled"}:
-            raise RuntimeError(
-                state.get("error") or f"Prediction {pred_id} {status}"
+        if segment_index is not None:
+            _save_segment(
+                segment_index,
+                start_seconds,
+                end_seconds,
+                "error",
+                error=str(exc)[:2000]
             )
 
-        time.sleep(poll_interval_sec)
-        elapsed += poll_interval_sec
+        raise
 
-    raise TimeoutError(
-        f"Prediction {pred_id} timed out after {max_wait_sec}s"
-    )
+
 def _detect_segments(local_video: str) -> list[tuple[float, float]]:  
     video = open_video(local_video)  
     manager = SceneManager()  
