@@ -525,11 +525,15 @@ async def _run() -> dict:
                 "end_seconds": end_s
             }
 
-        rendered_shots = list(  
-            await asyncio.gather(  
-                *(_process_shot(i, s, e) for i, (s, e) in enumerate(segments))  
-            )  
-        )  
+        rendered_results = list(
+            await asyncio.gather(
+                *(_process_shot(i, s, e) for i, (s, e) in enumerate(segments))
+            )
+        )
+
+        rendered_shots = [
+            item["file"] for item in rendered_results
+        ]
 
         final_local = str(tmp_path / "final_output.mp4")  
         await asyncio.to_thread(
