@@ -4040,7 +4040,9 @@ def run_character_replacement_worker(
             video_url=video_url,
             image_url=image_url,
             generation_id=generation_id,
+            duration=duration,
             resolution=resolution
+        
         )
 
         final_video_url = result.get("video_url")
