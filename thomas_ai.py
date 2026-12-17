@@ -190,6 +190,7 @@ from scenedetect import AdaptiveDetector, open_video, SceneManager
 def create_consistent_character_replacement(
 video_url: str,
 image_url: str,
+generation_id: str,
 resolution: str = "480p",
 min_scene_sec: float = 0.8,
 max_concurrency: int = 3,
