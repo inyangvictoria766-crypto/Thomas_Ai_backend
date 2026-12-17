@@ -506,7 +506,12 @@ async def _run() -> dict:
         )  
 
         final_local = str(tmp_path / "final_output.mp4")  
-        await asyncio.to_thread(_stitch_shots_fast, rendered_shots, final_local)  
+        await asyncio.to_thread(
+            _stitch_shots_fast,
+            rendered_shots,
+            final_local,
+            orig_local
+                )  
         final_url = await asyncio.to_thread(  
             _upload_video, final_local, "character_replacement_outputs", False  
         )  
