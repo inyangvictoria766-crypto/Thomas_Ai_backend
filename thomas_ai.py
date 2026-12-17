@@ -359,66 +359,103 @@ def _probe_stream_info(video_path: str) -> tuple[int, int, str]:
             return max(2, w), max(2, h), fps  
     return 480, 854, "30"  
 
-def _stitch_shots_fast(shot_files: list[str], out_file: str) -> None:  
-    work_dir = Path(out_file).parent  
-    specs = [_probe_stream_info(p) for p in shot_files]  
-    base_w, base_h, base_fps = specs[0]  
-    all_match = all(spec == (base_w, base_h, base_fps) for spec in specs)  
 
-    files_to_concat = shot_files  
-    if not all_match:  
-        normalized_files: list[str] = []  
-        for idx, shot in enumerate(shot_files):  
-            norm_path = str(work_dir / f"norm_{idx:02d}.mp4")  
-            vf = (  
-                f"scale={base_w}:{base_h}:force_original_aspect_ratio=decrease,"  
-                f"pad={base_w}:{base_h}:(ow-iw)/2:(oh-ih)/2,"  
-                f"fps={base_fps},format=yuv420p"  
-            )  
-            _run_ffmpeg(  
-                [  
-                    "ffmpeg", "-y",  
-                    "-i", shot,  
-                    "-vf", vf,  
-                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22",  
-                    "-c:a", "aac", "-b:a", "128k",  
-                    norm_path,  
-                ],  
-                step_name=f"normalize_shot_{idx}",  
-            )  
-            normalized_files.append(norm_path)  
-        files_to_concat = normalized_files  
+def _stitch_shots_fast(
+    shot_files: list[str],
+    out_file: str,
+    original_video: str
+) -> None:
+    work_dir = Path(out_file).parent
 
-    list_file = work_dir / "shots.txt"  
-    with open(list_file, "w", encoding="utf-8") as fh:  
-        for p in files_to_concat:  
-            safe = Path(p).resolve().as_posix().replace("'", "'\\''")  
-            fh.write(f"file '{safe}'\n")  
+    specs = [_probe_stream_info(p) for p in shot_files]
+    base_w, base_h, base_fps = specs[0]
 
-    try:  
-        _run_ffmpeg(  
-            [  
-                "ffmpeg", "-y",  
-                "-f", "concat", "-safe", "0",  
-                "-i", str(list_file),  
-                "-c", "copy",  
-                out_file,  
-            ],  
-            step_name="concat_copy",  
-        )  
-    except Exception:  
-        # Re-encode cleanly if direct concat fails on stream parameters  
-        _run_ffmpeg(  
-            [  
-                "ffmpeg", "-y",  
-                "-f", "concat", "-safe", "0",  
-                "-i", str(list_file),  
-                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22",  
-                "-c:a", "aac", "-b:a", "128k",  
-                out_file,  
-            ],  
-            step_name="concat_reencode",  
-        )  
+    all_match = all(
+        spec == (base_w, base_h, base_fps)
+        for spec in specs
+    )
+
+    files_to_concat = shot_files
+
+    if not all_match:
+        normalized_files = []
+
+        for idx, shot in enumerate(shot_files):
+            norm_path = str(
+                work_dir / f"norm_{idx:02d}.mp4"
+            )
+
+            vf = (
+                f"scale={base_w}:{base_h}:"
+                f"force_original_aspect_ratio=decrease,"
+                f"pad={base_w}:{base_h}:(ow-iw)/2:(oh-ih)/2,"
+                f"fps={base_fps},format=yuv420p"
+            )
+
+            _run_ffmpeg(
+                [
+                    "ffmpeg", "-y",
+                    "-i", shot,
+                    "-vf", vf,
+                    "-an",
+                    "-c:v", "libx264",
+                    "-preset", "ultrafast",
+                    "-crf", "22",
+                    norm_path,
+                ],
+                step_name=f"normalize_shot_{idx}",
+            )
+
+            normalized_files.append(norm_path)
+
+        files_to_concat = normalized_files
+
+    list_file = work_dir / "shots.txt"
+
+    with open(list_file, "w", encoding="utf-8") as fh:
+        for p in files_to_concat:
+            safe = (
+                Path(p).resolve()
+                .as_posix()
+                .replace("'", "'\\''")
+            )
+            fh.write(f"file '{safe}'\n")
+
+    silent_video = str(work_dir / "stitched_silent.mp4")
+
+    _run_ffmpeg(
+        [
+            "ffmpeg", "-y",
+            "-f", "concat",
+            "-safe", "0",
+            "-i", str(list_file),
+            "-an",
+            "-c:v", "libx264",
+            "-preset", "ultrafast",
+            "-crf", "22",
+            "-pix_fmt", "yuv420p",
+            silent_video,
+        ],
+        step_name="stitch_video",
+    )
+
+    _run_ffmpeg(
+        [
+            "ffmpeg", "-y",
+            "-i", silent_video,
+            "-i", original_video,
+            "-map", "0:v:0",
+            "-map", "1:a:0?",
+            "-c:v", "copy",
+            "-c:a", "aac",
+            "-b:a", "128k",
+            "-shortest",
+            "-movflags", "+faststart",
+            out_file,
+        ],
+        step_name="restore_original_audio",
+    )
+    
 
 async def _run() -> dict:  
     tmp_dir = tempfile.mkdtemp(prefix="char_split_fast_")  
