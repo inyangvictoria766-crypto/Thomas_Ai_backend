@@ -4217,13 +4217,15 @@ def character_replacement(
 
     try:
         CHARACTER_REPLACEMENT_EXECUTOR.submit(
-            create_consistent_character_replacement,
+            run_character_replacement_worker,
             video_url=video_url,
             image_url=image_url,
             generation_id=generation_id,
+            user_id=user_id,
+            reservation_id=reservation_id,
+            duration=duration,
             resolution=request.resolution
         )
-
     except Exception as exc:
         print(
             "CHARACTER WORKER SUBMISSION ERROR:",
