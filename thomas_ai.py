@@ -255,50 +255,59 @@ def _extract_url(payload: dict) -> str:
         return output  
     raise ValueError(f"Missing output URL in prediction response: {payload}")  
 
-def _submit_and_poll(clip_url: str) -> str:  
+def _submit_and_poll(clip_url: str) -> dict:
     created = submit_character_replacement(
-    clip_url,
-    image_url,
-    resolution,
-    seed=12345
-    ) 
-    direct = created.get("output_url") or created.get("video_url") or created.get("output")  
-    if isinstance(direct, str) and direct.startswith("http"):  
-        return direct  
+        clip_url,
+        image_url,
+        resolution,
+        seed=12345
+    )
 
-    pred_id = created.get("id")  
-    if not pred_id:  
-        raise ValueError(f"No prediction id returned: {created}")  
+    pred_id = created.get("id")
 
-    elapsed = 0.0  
-    consecutive_poll_errors = 0  
-    max_consecutive_poll_errors = 5  
+    if not pred_id:
+        raise ValueError("Replicate returned no prediction ID.")
 
-    while elapsed <= max_wait_sec:  
-        try:  
-            state = get_character_replacement_status(pred_id)  
-            consecutive_poll_errors = 0  
-        except Exception as poll_err:  
-            consecutive_poll_errors += 1  
-            if consecutive_poll_errors >= max_consecutive_poll_errors:  
-                raise RuntimeError(  
-                    f"Polling failed {consecutive_poll_errors} times for {pred_id}: {poll_err}"  
-                ) from poll_err  
-            time.sleep(poll_interval_sec)  
-            elapsed += poll_interval_sec  
-            continue  
+    elapsed = 0.0
+    consecutive_poll_errors = 0
 
-        status = (state.get("status") or "").lower()  
-        if status == "succeeded":  
-            return _extract_url(state)  
-        if status in {"failed", "canceled", "cancelled"}:  
-            raise RuntimeError(state.get("error") or f"Prediction {pred_id} {status}")  
+    while elapsed <= max_wait_sec:
+        try:
+            state = get_character_replacement_status(pred_id)
+            consecutive_poll_errors = 0
 
-        time.sleep(poll_interval_sec)  
-        elapsed += poll_interval_sec  
+        except Exception as poll_err:
+            consecutive_poll_errors += 1
 
-    raise TimeoutError(f"Prediction {pred_id} timed out after {max_wait_sec}s")  
+            if consecutive_poll_errors >= 5:
+                raise RuntimeError(
+                    f"Polling failed for {pred_id}: {poll_err}"
+                ) from poll_err
 
+            time.sleep(poll_interval_sec)
+            elapsed += poll_interval_sec
+            continue
+
+        status = (state.get("status") or "").lower()
+
+        if status == "succeeded":
+            return {
+                "prediction_id": pred_id,
+                "video_url": _extract_url(state),
+                "metrics": state.get("metrics") or {},
+            }
+
+        if status in {"failed", "canceled", "cancelled"}:
+            raise RuntimeError(
+                state.get("error") or f"Prediction {pred_id} {status}"
+            )
+
+        time.sleep(poll_interval_sec)
+        elapsed += poll_interval_sec
+
+    raise TimeoutError(
+        f"Prediction {pred_id} timed out after {max_wait_sec}s"
+    )
 def _detect_segments(local_video: str) -> list[tuple[float, float]]:  
     video = open_video(local_video)  
     manager = SceneManager()  
