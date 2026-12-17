@@ -3962,16 +3962,20 @@ def character_replacement_check(
     }
     
 
+
 @app.post("/character-replacement")
 def character_replacement(
     request: CharacterReplaceRequest,
     current_user: dict = Depends(get_authenticated_user)
 ):
+    from decimal import Decimal
+
+    user_id = current_user["user_id"]
+    generation_id = str(uuid.uuid4())
 
     video_url, duration = get_cloudinary_video(
         request.video_public_id
     )
-
     image_url = get_cloudinary_image(
         request.image_public_id
     )
@@ -3988,33 +3992,27 @@ def character_replacement(
             detail="Invalid image URL."
         )
 
-    credits_required = calculate_character_replace_credits(
-        duration
-    )
-    
-    
     if request.resolution != "480p":
         raise HTTPException(
             status_code=400,
-            detail="Only 480p resolution is currently supported."
+            detail="Only 480p is supported."
         )
 
-    new_balance, reservation_id = reserve_credits(
-        current_user["user_id"],
-        credits_required,
-        "character_replacement"
-    )
-    
-
-    # Pricing is not yet verified.
-    
-    from decimal import Decimal
-
-    if duration is None or duration <= 0:
+    if duration <= 0:
         raise HTTPException(
             status_code=400,
             detail="Invalid video duration."
         )
+
+    credits_required = calculate_character_replace_credits(
+        duration
+    )
+
+    new_balance, reservation_id = reserve_credits(
+        user_id,
+        credits_required,
+        "character_replacement"
+    )
 
     estimated_provider_cost = (
         Decimal(str(duration)) * Decimal("0.02")
@@ -4022,141 +4020,132 @@ def character_replacement(
 
     try:
         budget_reserved = reserve_provider_budget(
-    "replicate",
-    reservation_id,
-    estimated_provider_cost
-)
-
-    except Exception as error:
-        print(
-            "PROVIDER BUDGET ERROR:",
-            repr(error),
-            flush=True
-        )
-
-        refund_credits(
-            current_user["user_id"],
+            "replicate",
             reservation_id,
+            estimated_provider_cost
+        )
+    except Exception as exc:
+        refund_credits(
+            user_id,
+            reservation_id,
+            "480p",
             "character_replacement"
         )
-
         raise HTTPException(
             status_code=503,
-            detail="Provider budget reservation failed."
+            detail="Could not reserve provider budget."
         )
 
     if not budget_reserved:
         refund_credits(
-            current_user["user_id"],
+            user_id,
             reservation_id,
+            "480p",
             "character_replacement"
         )
-
         raise HTTPException(
             status_code=503,
-            detail="Insufficient provider funding."
+            detail="Provider budget is unavailable."
         )
+
+    connection = None
 
     try:
-        result = submit_character_replacement(
-            video_url,
-            image_url,
-            request.resolution
+        connection = psycopg2.connect(
+            os.getenv("DATABASE_URL")
         )
 
-    except Exception as error:
+        with connection:
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    INSERT INTO character_replacement_jobs (
+                        user_id,
+                        reservation_id,
+                        generation_id,
+                        status,
+                        video_url,
+                        duration_seconds,
+                        provider_cost,
+                        finalization_status
+                    )
+                    VALUES (
+                        %s, %s, %s, 'queued', %s, %s, NULL, 'pending'
+                    )
+                """, (
+                    user_id,
+                    reservation_id,
+                    generation_id,
+                    video_url,
+                    duration
+                ))
+
+    except Exception as exc:
+        print(
+            "CHARACTER JOB INSERT ERROR:",
+            str(exc)
+        )
+
         release_provider_budget(reservation_id)
 
         refund_credits(
-            current_user["user_id"],
+            user_id,
             reservation_id,
+            "480p",
             "character_replacement"
         )
 
         raise HTTPException(
-            status_code=502,
-            detail="Character replacement submission failed."
+            status_code=500,
+            detail="Could not create generation job."
         )
 
-    connection = psycopg2.connect(
-        os.getenv("DATABASE_URL")
-    )
+    finally:
+        if connection:
+            connection.close()
 
     try:
-        cursor = connection.cursor()
+        CHARACTER_REPLACEMENT_EXECUTOR.submit(
+            create_consistent_character_replacement,
+            video_url=video_url,
+            image_url=image_url,
+            generation_id=generation_id,
+            resolution=request.resolution
+        )
 
-        cursor.execute("""
-            INSERT INTO character_replacement_jobs (
-                user_id,
-                reservation_id,
-                generation_id,
-                status,
-                video_url,
-                duration_seconds,
-                provider_cost
-            )
-            VALUES (%s, %s, %s, %s, %s, %s, NULL)
-        """, (
-            current_user["user_id"],
-            reservation_id,
-            result["id"],
-            result.get("status", "submitted"),
-            video_url,
-            duration
-        ))
+    except Exception as exc:
+        print(
+            "CHARACTER WORKER SUBMISSION ERROR:",
+            str(exc)
+        )
 
-        connection.commit()
-
-    except Exception as error:
-        connection.rollback()
+        connection = psycopg2.connect(
+            os.getenv("DATABASE_URL")
+        )
 
         try:
-            cursor.execute("""
-                INSERT INTO character_replacement_reconciliation (
-                    reservation_id,
-                    generation_id,
-                    user_id,
-                    reason
-                )
-                VALUES (%s, %s, %s, %s)
-                ON CONFLICT (reservation_id) DO NOTHING
-            """, (
-                reservation_id,
-                result["id"],
-                current_user["user_id"],
-                "Main job record could not be saved."
-            ))
+            with connection:
+                with connection.cursor() as cursor:
+                    cursor.execute("""
+                        UPDATE character_replacement_jobs
+                        SET status = 'error'
+                        WHERE generation_id = %s
+                    """, (generation_id,))
+        finally:
+            connection.close()
 
-            connection.commit()
+        release_provider_budget(reservation_id)
 
-        except Exception as reconciliation_error:
-            connection.rollback()
-
-            print(
-                "RECONCILIATION SAVE ERROR:",
-                repr(reconciliation_error),
-                flush=True
-            )
-
-            raise RuntimeError(
-                "URGENT: Provider accepted job but reconciliation record failed."
-            ) from reconciliation_error
-
-        print(
-            "CHARACTER JOB SAVE ERROR:",
-            repr(error),
-            "GENERATION ID:",
-            result["id"],
-            flush=True
+        refund_credits(
+            user_id,
+            reservation_id,
+            "480p",
+            "character_replacement"
         )
 
         raise HTTPException(
             status_code=503,
-            detail="Job was submitted but tracking is pending reconciliation."
+            detail="Could not start video generation."
         )
-
-    finally:
-        connection.close()
 
     return {
         "video_url": video_url,
@@ -4165,9 +4154,10 @@ def character_replacement(
         "credits_required": credits_required,
         "reservation_id": str(reservation_id),
         "remaining_credits": new_balance,
-        "generation_id": result["id"],
-        "status": result.get("status", "submitted")
+        "generation_id": generation_id,
+        "status": "queued"
     }
+    
 
 
 
