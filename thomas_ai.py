@@ -641,9 +641,10 @@ async def _run() -> dict:
             )
 
             await asyncio.to_thread(
-                shutil.copy2,
-                generated_local,
-                final_local
+                _stitch_shots_fast,
+                [generated_local],
+                final_local,
+                original_local
             )
 
             final_url = await asyncio.to_thread(
