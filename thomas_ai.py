@@ -603,21 +603,63 @@ async def _run() -> dict:
         await asyncio.to_thread(_download, video_url, orig_local)  
 
         segments = await asyncio.to_thread(_detect_segments, orig_local)  
-        if not segments:  
+        
+        if not segments:
             result = await asyncio.to_thread(
                 _submit_and_poll,
                 video_url,
-                  0,
+                0,
                 0.0,
-                 duration
+                duration
             )
-        return {
-            "video_url": result["video_url"],
-            "was_split": False,
-            "segment_count": 1,
-            "segments": [result]
-         }
-        sem = asyncio.Semaphore(max_concurrency)  
+
+            original_local = os.path.join(
+                temp_dir,
+                "original.mp4"
+            )
+
+            final_local = os.path.join(
+                temp_dir,
+                "final.mp4"
+            )
+
+            await asyncio.to_thread(
+                _download,
+                video_url,
+                original_local
+            )
+
+            generated_local = os.path.join(
+                temp_dir,
+                "generated.mp4"
+            )
+
+            await asyncio.to_thread(
+                _download,
+                result["video_url"],
+                generated_local
+            )
+
+            await asyncio.to_thread(
+                shutil.copy2,
+                generated_local,
+                final_local
+            )
+
+            final_url = await asyncio.to_thread(
+                _upload_video,
+                final_local,
+                "thomas_ai/character_replacement/results"
+            )
+
+            return {
+                "video_url": final_url,
+                "was_split": False,
+                "segment_count": 1,
+                "segments": [result]
+            }
+
+        sem = asyncio.Semaphore(max_concurrency)
 
         async def _process_shot(idx: int, start_s: float, end_s: float) -> str:  
             seg_in = str(tmp_path / f"seg_{idx:02d}_in.mp4")  
