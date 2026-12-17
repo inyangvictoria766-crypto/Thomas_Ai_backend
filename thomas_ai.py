@@ -488,9 +488,17 @@ async def _run() -> dict:
 
         segments = await asyncio.to_thread(_detect_segments, orig_local)  
         if not segments:  
-            final_url = await asyncio.to_thread(_submit_and_poll, video_url)  
-            return {"video_url": final_url, "was_split": False, "segment_count": 1}  
+            result = await asyncio.to_thread(
+                _submit_and_poll,
+                video_url
+            )
 
+        return {
+            "video_url": result["video_url"],
+            "was_split": False,
+            "segment_count": 1,
+            "segments": [result]
+         }
         sem = asyncio.Semaphore(max_concurrency)  
 
         async def _process_shot(idx: int, start_s: float, end_s: float) -> str:  
@@ -502,8 +510,12 @@ async def _run() -> dict:
                 seg_cloud_url = await asyncio.to_thread(  
                     _upload_video, seg_in, "character_replacement_temp_splits", cleanup_temp_cloudinary  
                 )  
-                gen_url = await asyncio.to_thread(_submit_and_poll, seg_cloud_url)  
+                result = await asyncio.to_thread(
+                  _submit_and_poll,
+                  seg_cloud_url
+                )
 
+                gen_url = result["video_url"]
             await asyncio.to_thread(_download, gen_url, seg_out)  
             return seg_out  
 
