@@ -711,11 +711,12 @@ async def _run() -> dict:
             _upload_video, final_local, "character_replacement_outputs", False  
         )  
 
-        return {  
-            "video_url": final_url,  
-            "was_split": True,  
-            "segment_count": len(segments),  
-        }  
+        return {
+             "video_url": final_url,
+             "was_split": True,
+             "segment_count": len(segments),
+             "segments": rendered_results
+        }
     finally:  
         shutil.rmtree(tmp_dir, ignore_errors=True)  
         if cleanup_temp_cloudinary and temp_cloudinary_public_ids:  
