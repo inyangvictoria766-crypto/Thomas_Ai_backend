@@ -4277,297 +4277,86 @@ def character_replacement(
 
 
 
+
 @app.get("/character-replacement-status/{generation_id}")
 def character_replacement_status(
     generation_id: str,
     current_user: dict = Depends(get_authenticated_user)
 ):
-    import uuid
-    from decimal import Decimal
+    connection = None
 
-    user_id = current_user["user_id"]
-    claim_token = None
-
-    connection = psycopg2.connect(os.getenv("DATABASE_URL"))
     try:
-        with connection:
-            with connection.cursor() as cursor:
-                cursor.execute("""
-                    SELECT
-                        status,
-                        reservation_id,
-                        result_video_url,
-                        provider_usage,
-                        output_duration,
-                        finalization_status,
-                        finalization_updated_at
-                    FROM character_replacement_jobs
-                    WHERE generation_id = %s
-                      AND user_id = %s
-                    FOR UPDATE
-                """, (generation_id, user_id))
+        connection = psycopg2.connect(
+            os.getenv("DATABASE_URL")
+        )
 
-                job = cursor.fetchone()
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT status, result_video_url
+                FROM character_replacement_jobs
+                WHERE generation_id = %s
+                AND user_id = %s
+            """, (
+                generation_id,
+                current_user["user_id"]
+            ))
 
-                if not job:
-                    raise HTTPException(
-                        status_code=404,
-                        detail="Character replacement job not found."
-                    )
+            job = cursor.fetchone()
 
-                (
-                    saved_status,
-                    reservation_id,
-                    saved_url,
-                    saved_usage,
-                    saved_duration,
-                    finalization_status,
-                    finalization_updated_at
-                ) = job
-
-                if saved_status == "completed" and saved_url:
-                    return {
-                        "generation_id": generation_id,
-                        "status": "completed",
-                        "video": {"url": saved_url}
-                    }
-
-                if saved_status == "error":
-                    return {
-                        "generation_id": generation_id,
-                        "status": "error",
-                        "video": None
-                    }
-
-                if finalization_status == "processing":
-                    cursor.execute("""
-                        SELECT
-                            finalization_updated_at < NOW() - INTERVAL '10 minutes'
-                        FROM character_replacement_jobs
-                        WHERE generation_id = %s
-                          AND user_id = %s
-                    """, (generation_id, user_id))
-
-                    stale = cursor.fetchone()[0]
-
-                    if not stale:
-                        return {
-                            "generation_id": generation_id,
-                            "status": saved_status or "generating",
-                            "video": None
-                        }
-
-                claim_token = str(uuid.uuid4())
-
-                cursor.execute("""
-                    UPDATE character_replacement_jobs
-                    SET finalization_status = 'processing',
-                        finalization_token = %s,
-                        finalization_updated_at = NOW()
-                    WHERE generation_id = %s
-                      AND user_id = %s
-                    RETURNING reservation_id
-                """, (claim_token, generation_id, user_id))
-
-                claimed = cursor.fetchone()
-
-                if not claimed:
-                    raise HTTPException(
-                        status_code=409,
-                        detail="Could not claim job finalization."
-                    )
-
-                reservation_id = claimed[0]
-
-        data = get_character_replacement_status(generation_id)
-
-        status_mapping = {
-            "starting": "queued",
-            "processing": "generating",
-            "succeeded": "completed",
-            "failed": "error",
-            "canceled": "error"
-        }
-
-        provider_status = status_mapping.get(data.get("status"))
-
-        if provider_status is None:
+        if not job:
             raise HTTPException(
-                status_code=502,
-                detail="Unknown Replicate job status."
+                status_code=404,
+                detail="Generation not found."
             )
 
-        result_video_url = saved_url
-        provider_usage = saved_usage or {}
-        output_duration = saved_duration
+        status = (job[0] or "queued").lower()
+        result_video_url = job[1]
 
-        if provider_status == "completed":
-            if not result_video_url:
-                output = data.get("output")
+        if status == "completed" and result_video_url:
+            return {
+                "generation_id": generation_id,
+                "status": "completed",
+                "video": {
+                    "url": result_video_url
+                }
+            }
 
-                if isinstance(output, list):
-                    raw_video_url = output[0] if output else None
-                else:
-                    raw_video_url = output
+        if status in ("error", "failed"):
+            return {
+                "generation_id": generation_id,
+                "status": "error",
+                "video": None
+            }
 
-                
-                if (
-                    not isinstance(raw_video_url, str)
-                    or not raw_video_url.startswith("https://")
-                ):
-                    raise HTTPException(
-                        status_code=502,
-                        detail="Completed job has no valid video URL."
-                    )
-
-                public_id = f"character_replacement_{generation_id}"
-
-                try:
-                    result_video_url, output_duration = get_cloudinary_video(
-                        public_id
-                    )
-
-                except cloudinary.exceptions.NotFound:
-                    cloudinary_result = cloudinary.uploader.upload(
-                        raw_video_url,
-                        folder="thomas_ai/character_replacement/results",
-                        public_id=public_id,
-                        resource_type="video",
-                        overwrite=False
-                    )
-
-                    result_video_url = cloudinary_result["secure_url"]
-
-                    output_duration = validate_character_video_duration(
-                        cloudinary_result.get("duration")
-                    )
-
-            if not output_duration or output_duration <= 0:
-                raise HTTPException(
-                    status_code=502,
-                    detail="Output video duration is unavailable."
-                )
-
-            provider_usage = data.get("metrics", {}) or {}
-
-            provider_cost = (
-                Decimal(str(output_duration)) * Decimal("0.02")
-            )
-
-            accounting_recorded = record_generation(
-                user_id,
-                "480p",
-                "replicate",
-                reservation_id,
-                "wan-video/wan-2.2-animate-replace",
-                provider_cost
-            )
-
-            if not accounting_recorded:
-                raise HTTPException(
-                    status_code=500,
-                    detail="Generation accounting is pending. Please retry."
-                )
-
-        elif provider_status == "error":
-            refund_credits(
-                user_id,
-                reservation_id,
-                "character_replacement"
-            )
-
-            release_provider_budget(reservation_id)
-
-        connection = psycopg2.connect(os.getenv("DATABASE_URL"))
-
-        try:
-            with connection:
-                with connection.cursor() as cursor:
-                    cursor.execute("""
-                        UPDATE character_replacement_jobs
-                        SET status = %s,
-                            result_video_url = COALESCE(%s, result_video_url),
-                            provider_usage = COALESCE(%s, provider_usage),
-                            output_duration = COALESCE(%s, output_duration),
-                            finalization_status = 'completed',
-                            finalization_updated_at = NOW(),
-                            updated_at = NOW()
-                        WHERE generation_id = %s
-                          AND user_id = %s
-                          AND finalization_token = %s
-                    """, (
-                        provider_status,
-                        result_video_url,
-                        provider_usage if provider_status == "completed" else None,
-                        output_duration,
-                        generation_id,
-                        user_id,
-                        claim_token
-                    ))
-
-                    if cursor.rowcount != 1:
-                        raise HTTPException(
-                            status_code=409,
-                            detail="Finalization claim expired. Please retry."
-                        )
-        finally:
-            connection.close()
+        if status in ("queued", "submitted", "starting"):
+            android_status = "queued"
+        else:
+            android_status = "generating"
 
         return {
             "generation_id": generation_id,
-            "status": provider_status,
-            "video": {
-                "url": result_video_url
-            } if provider_status == "completed" else None
+            "status": android_status,
+            "video": None
         }
 
     except HTTPException:
         raise
 
-    except Exception as error:
+    except Exception as exc:
         print(
-            "CHARACTER REPLACEMENT STATUS ERROR:",
-            repr(error),
-            flush=True
+            "CHARACTER STATUS ERROR:",
+            str(exc)
         )
-
-        try:
-            if claim_token is not None:
-                recovery_connection = psycopg2.connect(
-             os.getenv("DATABASE_URL")
-                )
-
-            with recovery_connection:
-                with recovery_connection.cursor() as cursor:
-                    cursor.execute("""
-                        UPDATE character_replacement_jobs
-                        SET finalization_status = 'pending',
-                            finalization_updated_at = NOW()
-                        WHERE generation_id = %s
-                          AND user_id = %s
-                          AND finalization_token = %s
-                    """, (
-                        generation_id,
-                        user_id,
-                        claim_token
-                    ))
-        except Exception as recovery_error:
-            print(
-                "FINALIZATION RECOVERY ERROR:",
-                repr(recovery_error),
-                flush=True
-            )
-        finally:
-            if "recovery_connection" in locals():
-                recovery_connection.close()
 
         raise HTTPException(
             status_code=500,
-            detail="Unable to retrieve character replacement status."
+            detail="Could not retrieve generation status."
         )
 
     finally:
-        connection.close()
+        if connection:
+            connection.close()
+        
 
 
 
