@@ -727,13 +727,16 @@ async def _run() -> dict:
                 except Exception:  
                     pass  
 
-try:  
-    asyncio.get_running_loop()  
-except RuntimeError:  
-    return asyncio.run(_run())  
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(_run())
 
-with ThreadPoolExecutor(max_workers=1) as pool:  
-    return pool.submit(asyncio.run, _run()).result()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(
+            asyncio.run,
+            _run()
+        ).result()
 
 
 
