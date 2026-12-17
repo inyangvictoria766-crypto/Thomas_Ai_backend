@@ -41,6 +41,11 @@ import urllib.request
 from scenedetect import AdaptiveDetector, open_video, SceneManager
 password_hash = PasswordHash.recommended()
 
+CHARACTER_REPLACEMENT_EXECUTOR = ThreadPoolExecutor(
+    max_workers=2,
+    thread_name_prefix="character-replacement"
+)
+
 
 app = FastAPI(title="Thomas AI Backend")
 print("THOMAS AI: REACHED FASTAPI INITIALIZATION", flush=True)
