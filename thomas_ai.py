@@ -2636,7 +2636,30 @@ def record_provider_topup(
     
                     
         
-                
+@app.get("/diagnostics/media")
+def media_diagnostics():
+    import shutil
+    import subprocess
+    import importlib.util
+
+    results = {}
+
+    for command in ["ffmpeg", "ffprobe"]:
+        path = shutil.which(command)
+        results[command] = {
+            "installed": path is not None,
+            "path": path
+        }
+
+    results["scenedetect"] = (
+        importlib.util.find_spec("scenedetect") is not None
+    )
+
+    results["cv2"] = (
+        importlib.util.find_spec("cv2") is not None
+    )
+
+    return results                
 
         
             
