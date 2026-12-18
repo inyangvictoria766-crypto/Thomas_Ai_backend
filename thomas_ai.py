@@ -492,34 +492,31 @@ def _detect_segments(local_video: str) -> list[tuple[float, float]]:
 
     return segments if len(segments) > 1 else []
     
-def _slice_clip_fast(src: str, dst: str, start_s: float, end_s: float) -> None:  
-    dur = max(0.2, end_s - start_s)  
-    try:  
-        _run_ffmpeg(  
-            [  
-                "ffmpeg", "-y",  
-                "-ss", f"{start_s:.3f}",  
-                "-i", src,  
-                "-t", f"{dur:.3f}",  
-                "-c", "copy",  
-                dst,  
-            ],  
-            step_name="slice_clip_fast",  
-        )  
-    except Exception:  
-        # Fallback to fast re-encode if stream copy hits non-keyframe cut issues  
-        _run_ffmpeg(  
-            [  
-                "ffmpeg", "-y",  
-                "-ss", f"{start_s:.3f}",  
-                "-i", src,  
-                "-t", f"{dur:.3f}",  
-                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",  
-                "-c:a", "aac", "-b:a", "128k",  
-                dst,  
-            ],  
-            step_name="slice_clip_fallback",  
-        )  
+def _slice_clip_fast(src: str, dst: str, start_s: float, end_s: float) -> None:
+    dur = end_s - start_s
+
+    if dur <= 0:
+        raise ValueError("Invalid video segment duration.")
+
+    _run_ffmpeg(
+        [
+            "ffmpeg", "-y",
+            "-ss", f"{start_s:.3f}",
+            "-i", src,
+            "-t", f"{dur:.3f}",
+            "-map", "0:v:0",
+            "-map", "0:a?",
+            "-c:v", "libx264",
+            "-preset", "ultrafast",
+            "-crf", "23",
+            "-c:a", "aac",
+            "-b:a", "128k",
+            "-avoid_negative_ts", "make_zero",
+            "-movflags", "+faststart",
+            dst,
+        ],
+        step_name="slice_clip"
+    ) 
 
 def _probe_stream_info(video_path: str) -> tuple[int, int, str]:  
     proc = subprocess.run(  
