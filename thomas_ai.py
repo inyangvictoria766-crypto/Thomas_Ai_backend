@@ -635,15 +635,17 @@ async def _run() -> dict:
                 duration
             )
 
+        
             original_local = os.path.join(
-                temp_dir,
+                tmp_dir,
                 "original.mp4"
-            )
+              )
 
-            final_local = os.path.join(
-                temp_dir,
-                "final.mp4"
-            )
+             final_local = os.path.join(
+               tmp_dir,
+                
+              "final.mp4"
+            ) 
 
             await asyncio.to_thread(
                 _download,
