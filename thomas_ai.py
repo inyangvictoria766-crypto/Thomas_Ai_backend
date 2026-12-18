@@ -435,27 +435,38 @@ def _submit_and_poll(
     raise
 
 
-def _detect_segments(local_video: str) -> list[tuple[float, float]]:  
-    video = open_video(local_video)  
-    manager = SceneManager()  
-    manager.add_detector(AdaptiveDetector())  
-    manager.detect_scenes(video)  
-    scenes = manager.get_scene_list()  
-    if len(scenes) <= 1:  
-        return []  
+def _detect_segments(local_video: str) -> list[tuple[float, float]]:
+    video = open_video(local_video)
+    manager = SceneManager()
+    manager.add_detector(AdaptiveDetector())
+    manager.detect_scenes(video)
 
-    segments: list[tuple[float, float]] = []  
-    for start_tc, end_tc in scenes:  
-        s = start_tc.get_seconds()  
-        e = end_tc.get_seconds()  
-        if e - s <= 0.05:  
-            continue  
-        if segments and (e - s) < min_scene_sec:  
-            prev_s, _ = segments[-1]  
-            segments[-1] = (prev_s, e)  
-        else:  
-            segments.append((s, e))  
-    return segments if len(segments) > 1 else []  
+    scenes = manager.get_scene_list()
+
+    if len(scenes) <= 1:
+        return []
+
+    segments = []
+
+    for start_tc, end_tc in scenes:
+        start = start_tc.get_seconds()
+        end = end_tc.get_seconds()
+
+        if end <= start:
+            continue
+
+        if not segments:
+            segments.append((start, end))
+            continue
+
+        previous_start, previous_end = segments[-1]
+
+        if start - previous_end < min_scene_sec:
+            segments[-1] = (previous_start, end)
+        else:
+            segments.append((start, end))
+
+    return segments if len(segments) > 1 else []
 
 def _slice_clip_fast(src: str, dst: str, start_s: float, end_s: float) -> None:  
     dur = max(0.2, end_s - start_s)  
