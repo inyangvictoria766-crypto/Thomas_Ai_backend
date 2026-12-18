@@ -750,11 +750,27 @@ async def _run() -> dict:
                 "end_seconds": end_s
             }
 
-        rendered_results = list(
-            await asyncio.gather(
-                *(_process_shot(i, s, e) for i, (s, e) in enumerate(segments))
-            )
+        
+        results = await asyncio.gather(
+            *(
+                _process_shot(i, s, e)
+                for i, (s, e) in enumerate(segments)
+            ),
+            return_exceptions=True
         )
+
+        failures = [
+            result for result in results
+            if isinstance(result, BaseException)
+        ]
+
+        if failures:
+            raise RuntimeError(
+                f"{len(failures)} video segment(s) failed. "
+                f"First error: {failures[0]}"
+            ) from failures[0]
+
+        rendered_results = results
 
         rendered_shots = [
             item["file"] for item in rendered_results
