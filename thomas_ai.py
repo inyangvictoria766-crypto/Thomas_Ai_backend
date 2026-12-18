@@ -518,28 +518,41 @@ def _slice_clip_fast(src: str, dst: str, start_s: float, end_s: float) -> None:
         step_name="slice_clip"
     ) 
 
-def _probe_stream_info(video_path: str) -> tuple[int, int, str]:  
-    proc = subprocess.run(  
-        [  
-            "ffprobe",  
-            "-v", "error",  
-            "-select_streams", "v:0",  
-            "-show_entries", "stream=width,height,r_frame_rate",  
-            "-of", "csv=p=0:s=,",  
-            video_path,  
-        ],  
-        stdout=subprocess.PIPE,  
-        stderr=subprocess.PIPE,  
-        text=True,  
-    )  
-    if proc.returncode == 0 and proc.stdout.strip():  
-        parts = proc.stdout.strip().split(",")  
-        if len(parts) >= 3:  
-            w = int(parts[0]) - (int(parts[0]) % 2)  
-            h = int(parts[1]) - (int(parts[1]) % 2)  
-            fps = parts[2] if "/" in parts[2] or parts[2].isdigit() else "30"  
-            return max(2, w), max(2, h), fps  
-    return 480, 854, "30"  
+def _probe_stream_info(video_path: str) -> tuple[int, int, str]:
+    try:
+        proc = subprocess.run(
+            [
+                "ffprobe",
+                "-v", "error",
+                "-select_streams", "v:0",
+                "-show_entries", "stream=width,height,r_frame_rate",
+                "-of", "csv=p=0:s=,",
+                video_path,
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=30,
+        )
+
+        if proc.returncode == 0 and proc.stdout.strip():
+            parts = proc.stdout.strip().split(",")
+
+            if len(parts) >= 3:
+                w = int(parts[0])
+                h = int(parts[1])
+                fps = parts[2].strip()
+
+                if w >= 2 and h >= 2 and fps not in {"0/0", "0"}:
+                    w -= w % 2
+                    h -= h % 2
+
+                    return max(2, w), max(2, h), fps
+
+    except (subprocess.TimeoutExpired, ValueError, OSError) as exc:
+        print("FFPROBE ERROR:", str(exc))
+
+    return 480, 854, "30"
 
 
 def _stitch_shots_fast(
