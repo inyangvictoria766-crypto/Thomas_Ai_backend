@@ -520,300 +520,300 @@ def create_consistent_character_replacement(
             step_name="slice_clip"
         ) 
 
-def _probe_stream_info(video_path: str) -> tuple[int, int, str]:
-    try:
-        proc = subprocess.run(
-            [
-                "ffprobe",
-                "-v", "error",
-                "-select_streams", "v:0",
-                "-show_entries", "stream=width,height,r_frame_rate",
-                "-of", "csv=p=0:s=,",
-                video_path,
-            ],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=30,
-        )
+    def _probe_stream_info(video_path: str) -> tuple[int, int, str]:
+        try:
+            proc = subprocess.run(
+                [
+                    "ffprobe",
+                    "-v", "error",
+                    "-select_streams", "v:0",
+                    "-show_entries", "stream=width,height,r_frame_rate",
+                    "-of", "csv=p=0:s=,",
+                    video_path,
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=30,
+            )
 
-        if proc.returncode == 0 and proc.stdout.strip():
-            parts = proc.stdout.strip().split(",")
+            if proc.returncode == 0 and proc.stdout.strip():
+                parts = proc.stdout.strip().split(",")
 
-            if len(parts) >= 3:
-                w = int(parts[0])
-                h = int(parts[1])
-                fps = parts[2].strip()
+                if len(parts) >= 3:
+                    w = int(parts[0])
+                    h = int(parts[1])
+                    fps = parts[2].strip()
 
-                if w >= 2 and h >= 2 and fps not in {"0/0", "0"}:
-                    w -= w % 2
-                    h -= h % 2
+                    if w >= 2 and h >= 2 and fps not in {"0/0", "0"}:
+                        w -= w % 2
+                        h -= h % 2
 
-                    return max(2, w), max(2, h), fps
+                        return max(2, w), max(2, h), fps
 
-    except (subprocess.TimeoutExpired, ValueError, OSError) as exc:
-        print("FFPROBE ERROR:", str(exc))
+        except (subprocess.TimeoutExpired, ValueError, OSError) as exc:
+            print("FFPROBE ERROR:", str(exc))
 
-    return 480, 854, "30"
+        return 480, 854, "30"
 
 
-def _stitch_shots_fast(
-    shot_files: list[str],
-    out_file: str,
-    original_video: str
-) -> None:
+    def _stitch_shots_fast(
+        shot_files: list[str],
+        out_file: str,
+        original_video: str
+    ) -> None:
 
-    if not shot_files:
-        raise ValueError("No generated video segments to stitch.")
+        if not shot_files:
+            raise ValueError("No generated video segments to stitch.")
 
-    work_dir = Path(out_file).parent
+        work_dir = Path(out_file).parent
 
-    specs = [_probe_stream_info(p) for p in shot_files]
+        specs = [_probe_stream_info(p) for p in shot_files]
 
-    base_w, base_h, base_fps = specs[0]
+        base_w, base_h, base_fps = specs[0]
+ 
+        if base_w < 2 or base_h < 2:
+            raise ValueError("Invalid video dimensions.")
 
-    if base_w < 2 or base_h < 2:
-        raise ValueError("Invalid video dimensions.")
+        normalized_files = []
 
-    normalized_files = []
+        for idx, shot in enumerate(shot_files):
 
-    for idx, shot in enumerate(shot_files):
+            norm_path = str(
+                work_dir / f"norm_{idx:02d}.mp4"
+            )
 
-        norm_path = str(
-            work_dir / f"norm_{idx:02d}.mp4"
-        )
+            vf = (
+                f"scale={base_w}:{base_h}:"
+                f"force_original_aspect_ratio=decrease,"
+                f"pad={base_w}:{base_h}:(ow-iw)/2:(oh-ih)/2,"
+                f"fps={base_fps},format=yuv420p"
+            )
 
-        vf = (
-            f"scale={base_w}:{base_h}:"
-            f"force_original_aspect_ratio=decrease,"
-            f"pad={base_w}:{base_h}:(ow-iw)/2:(oh-ih)/2,"
-            f"fps={base_fps},format=yuv420p"
+            _run_ffmpeg(
+                [
+                    "ffmpeg", "-y",
+                    "-i", shot,
+                    "-vf", vf,
+                    "-an",
+                    "-c:v", "libx264",
+                    "-preset", "ultrafast",
+                    "-crf", "22",
+                    "-movflags", "+faststart",
+                    norm_path,
+                ],
+                step_name=f"normalize_shot_{idx}",
+            )
+
+            normalized_files.append(norm_path)
+
+        list_file = work_dir / "shots.txt"
+
+        with open(list_file, "w", encoding="utf-8") as fh:
+            for p in normalized_files:
+                safe = (
+                    Path(p).resolve()
+                    .as_posix()
+                    .replace("'", "'\\''")
+                )
+                fh.write(f"file '{safe}'\n")
+
+        silent_video = str(
+            work_dir / "stitched_silent.mp4"
         )
 
         _run_ffmpeg(
             [
                 "ffmpeg", "-y",
-                "-i", shot,
-                "-vf", vf,
+                "-f", "concat",
+                "-safe", "0",
+                "-i", str(list_file),
                 "-an",
                 "-c:v", "libx264",
                 "-preset", "ultrafast",
                 "-crf", "22",
+                "-pix_fmt", "yuv420p",
                 "-movflags", "+faststart",
-                norm_path,
+                silent_video,
             ],
-            step_name=f"normalize_shot_{idx}",
+            step_name="stitch_video",
         )
 
-        normalized_files.append(norm_path)
-
-    list_file = work_dir / "shots.txt"
-
-    with open(list_file, "w", encoding="utf-8") as fh:
-        for p in normalized_files:
-            safe = (
-                Path(p).resolve()
-                .as_posix()
-                .replace("'", "'\\''")
-            )
-            fh.write(f"file '{safe}'\n")
-
-    silent_video = str(
-        work_dir / "stitched_silent.mp4"
-    )
-
-    _run_ffmpeg(
-        [
-            "ffmpeg", "-y",
-            "-f", "concat",
-            "-safe", "0",
-            "-i", str(list_file),
-            "-an",
-            "-c:v", "libx264",
-            "-preset", "ultrafast",
-            "-crf", "22",
-            "-pix_fmt", "yuv420p",
-            "-movflags", "+faststart",
-            silent_video,
-        ],
-        step_name="stitch_video",
-    )
-
-    _run_ffmpeg(
-        [
-            "ffmpeg", "-y",
-            "-i", silent_video,
-            "-i", original_video,
-            "-map", "0:v:0",
-            "-map", "1:a:0?",
-            "-c:v", "copy",
-            "-c:a", "aac",
-            "-b:a", "128k",
-            "-shortest",
-            "-movflags", "+faststart",
-            out_file,
-        ],
-        step_name="restore_original_audio",
-    )
+        _run_ffmpeg(
+            [
+                "ffmpeg", "-y",
+                "-i", silent_video,
+                "-i", original_video,
+                "-map", "0:v:0",
+                "-map", "1:a:0?",
+                "-c:v", "copy",
+                "-c:a", "aac",
+                "-b:a", "128k",
+                "-shortest",
+                "-movflags", "+faststart",
+                out_file,
+            ],
+            step_name="restore_original_audio",
+        )
     
 
-async def _run() -> dict:  
-    tmp_dir = tempfile.mkdtemp(prefix="char_split_fast_")  
-    try:  
-        tmp_path = Path(tmp_dir)  
-        orig_local = str(tmp_path / "source.mp4")  
-        await asyncio.to_thread(_download, video_url, orig_local)  
+    async def _run() -> dict:  
+        tmp_dir = tempfile.mkdtemp(prefix="char_split_fast_")  
+        try:  
+            tmp_path = Path(tmp_dir)  
+            orig_local = str(tmp_path / "source.mp4")  
+            await asyncio.to_thread(_download, video_url, orig_local)  
 
-        segments = await asyncio.to_thread(_detect_segments, orig_local)  
+            segments = await asyncio.to_thread(_detect_segments, orig_local)  
         
         
-        if not segments:
-            result = await asyncio.to_thread(
-                _submit_and_poll,
-                video_url,
-                0,
-                0.0,
-                duration
-            )
-
-            original_local = os.path.join(
-                tmp_dir,
-                "original.mp4"
-            )
-
-            final_local = os.path.join(
-                tmp_dir,
-                "final.mp4"
-            )
-
-            await asyncio.to_thread(
-                _download,
-                video_url,
-                original_local
-            )
-
-            generated_local = os.path.join(
-                tmp_dir,
-                "generated.mp4"
-            )
-
-            await asyncio.to_thread(
-                _download,
-                result["video_url"],
-                generated_local
-            )
-
-            await asyncio.to_thread(
-                _stitch_shots_fast,
-                [generated_local],
-                final_local,
-                original_local
-            )
-
-            final_url = await asyncio.to_thread(
-                _upload_video,
-                final_local,
-                "thomas_ai/character_replacement/results"
-            )
-
-            return {
-                "video_url": final_url,
-                "was_split": False,
-                "segment_count": 1,
-                "segments": [result]
-            }
-
-        sem = asyncio.Semaphore(max_concurrency)
-
-        async def _process_shot(idx: int, start_s: float, end_s: float) -> dict:
-            seg_in = str(tmp_path / f"seg_{idx:02d}_in.mp4")  
-            seg_out = str(tmp_path / f"seg_{idx:02d}_out.mp4")  
-            await asyncio.to_thread(_slice_clip_fast, orig_local, seg_in, start_s, end_s)  
-
-            async with sem:  
-                seg_cloud_url = await asyncio.to_thread(  
-                    _upload_video, seg_in, "character_replacement_temp_splits", cleanup_temp_cloudinary  
-                )  
+            if not segments:
                 result = await asyncio.to_thread(
                     _submit_and_poll,
-                    seg_cloud_url,
-                    idx,
-                    start_s,
-                    end_s
+                    video_url,
+                    0,
+                    0.0,
+                    duration
                 )
 
-                gen_url = result["video_url"]
-            await asyncio.to_thread(_download, gen_url, seg_out)  
-            return {
-                 "file": seg_out,
-                 "prediction_id": result["prediction_id"],
-                "metrics": result["metrics"],
-                "start_seconds": start_s,
-                "end_seconds": end_s
-            }
+                original_local = os.path.join(
+                    tmp_dir,
+                    "original.mp4"
+                )
+
+                final_local = os.path.join(
+                    tmp_dir,
+                    "final.mp4"
+                )
+
+                 await asyncio.to_thread(
+                    _download,
+                    video_url,
+                    original_local
+                )
+
+                generated_local = os.path.join(
+                    tmp_dir,
+                    "generated.mp4"
+                )
+
+                await asyncio.to_thread(
+                    _download,
+                    result["video_url"],
+                    generated_local
+                )
+
+                await asyncio.to_thread(
+                    _stitch_shots_fast,
+                    [generated_local],
+                    final_local,
+                    original_local
+                )
+
+                final_url = await asyncio.to_thread(
+                    _upload_video,
+                    final_local,
+                    "thomas_ai/character_replacement/results"
+                )
+
+                return {
+                    "video_url": final_url,
+                    "was_split": False,
+                    "segment_count": 1,
+                    "segments": [result]
+                }
+
+            sem = asyncio.Semaphore(max_concurrency)
+
+            async def _process_shot(idx: int, start_s: float, end_s: float) -> dict:
+                seg_in = str(tmp_path / f"seg_{idx:02d}_in.mp4")  
+                seg_out = str(tmp_path / f"seg_{idx:02d}_out.mp4")  
+                await asyncio.to_thread(_slice_clip_fast, orig_local, seg_in, start_s, end_s)  
+
+                async with sem:  
+                    seg_cloud_url = await asyncio.to_thread(  
+                        _upload_video, seg_in, "character_replacement_temp_splits", cleanup_temp_cloudinary  
+                    )  
+                    result = await asyncio.to_thread(
+                        _submit_and_poll,
+                        seg_cloud_url,
+                        idx,
+                        start_s,
+                        end_s
+                    )
+
+                    gen_url = result["video_url"]
+                await asyncio.to_thread(_download, gen_url, seg_out)  
+                return {
+                     "file": seg_out,
+                     "prediction_id": result["prediction_id"],
+                    "metrics": result["metrics"],
+                    "start_seconds": start_s,
+                    "end_seconds": end_s
+                }
 
         
-        results = await asyncio.gather(
-            *(
-                _process_shot(i, s, e)
-                for i, (s, e) in enumerate(segments)
-            ),
-            return_exceptions=True
-        )
+            results = await asyncio.gather(
+                *(
+                    _process_shot(i, s, e)
+                    for i, (s, e) in enumerate(segments)
+                ),
+                return_exceptions=True
+            )
 
-        failures = [
-            result for result in results
-            if isinstance(result, BaseException)
-        ]
+            failures = [
+                result for result in results
+                if isinstance(result, BaseException)
+            ]
 
-        if failures:
-            raise RuntimeError(
-                f"{len(failures)} video segment(s) failed. "
-                f"First error: {failures[0]}"
-            ) from failures[0]
+            if failures:
+                raise RuntimeError(
+                    f"{len(failures)} video segment(s) failed. "
+                    f"First error: {failures[0]}"
+                ) from failures[0]
 
-        rendered_results = results
+            rendered_results = results
 
-        rendered_shots = [
-            item["file"] for item in rendered_results
-        ]
+            rendered_shots = [
+                item["file"] for item in rendered_results
+            ]
 
-        final_local = str(tmp_path / "final_output.mp4")  
-        await asyncio.to_thread(
-            _stitch_shots_fast,
-            rendered_shots,
-            final_local,
-            orig_local
-                )  
-        final_url = await asyncio.to_thread(  
-            _upload_video, final_local, "character_replacement_outputs", False  
-        )  
+            final_local = str(tmp_path / "final_output.mp4")  
+            await asyncio.to_thread(
+                _stitch_shots_fast,
+                rendered_shots,
+                final_local,
+                orig_local
+                    )  
+            final_url = await asyncio.to_thread(  
+                _upload_video, final_local, "character_replacement_outputs", False  
+            )  
 
-        return {
-             "video_url": final_url,
-             "was_split": True,
-             "segment_count": len(segments),
-             "segments": rendered_results
-        }
-    finally:  
-        shutil.rmtree(tmp_dir, ignore_errors=True)  
-        if cleanup_temp_cloudinary and temp_cloudinary_public_ids:  
-            for pub_id in temp_cloudinary_public_ids:  
-                try:  
-                    cloudinary.uploader.destroy(pub_id, resource_type="video")  
-                except Exception:  
-                    pass  
+            return {
+                 "video_url": final_url,
+                 "was_split": True,
+                 "segment_count": len(segments),
+                 "segments": rendered_results
+            }
+        finally:  
+            shutil.rmtree(tmp_dir, ignore_errors=True)  
+            if cleanup_temp_cloudinary and temp_cloudinary_public_ids:  
+                for pub_id in temp_cloudinary_public_ids:  
+                    try:  
+                        cloudinary.uploader.destroy(pub_id, resource_type="video")  
+                    except Exception:  
+                        pass  
 
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return asyncio.run(_run())
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(_run())
 
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        return pool.submit(
-            asyncio.run,
-            _run()
-        ).result()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(
+                asyncio.run,
+                _run()
+            ).result()
 
 
 
