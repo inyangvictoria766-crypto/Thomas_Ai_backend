@@ -1,3 +1,4 @@
+print("STARTUP CHECK 0: PYTHON FILE ENTERED", flush=True)
 import os
 import io
 import requests
@@ -38,8 +39,14 @@ import subprocess
 import tempfile
 import urllib.request
 
+print("STARTUP CHECK 1: BEFORE SCENEDETECT", flush=True)
+
 from scenedetect import AdaptiveDetector, open_video, SceneManager
+print("STARTUP CHECK 2: SCENEDETECT IMPORTED", flush=True)
+
+print("STARTUP CHECK 3: BEFORE PASSWORD HASH", flush=True)
 password_hash = PasswordHash.recommended()
+print("STARTUP CHECK 4: PASSWORD HASH READY", flush=True)
 
 CHARACTER_REPLACEMENT_EXECUTOR = ThreadPoolExecutor(
     max_workers=2,
