@@ -419,7 +419,6 @@ def _submit_and_poll(
                 )
 
             time.sleep(poll_interval_sec)
-            elapsed += poll_interval_sec
 
         raise TimeoutError(
             f"Prediction {pred_id} timed out."
@@ -636,6 +635,7 @@ async def _run() -> dict:
 
         segments = await asyncio.to_thread(_detect_segments, orig_local)  
         
+        
         if not segments:
             result = await asyncio.to_thread(
                 _submit_and_poll,
@@ -645,17 +645,15 @@ async def _run() -> dict:
                 duration
             )
 
-        
             original_local = os.path.join(
                 tmp_dir,
                 "original.mp4"
-              )
+            )
 
-             final_local = os.path.join(
-               tmp_dir,
-                
-              "final.mp4"
-            ) 
+            final_local = os.path.join(
+                tmp_dir,
+                "final.mp4"
+            )
 
             await asyncio.to_thread(
                 _download,
@@ -664,7 +662,7 @@ async def _run() -> dict:
             )
 
             generated_local = os.path.join(
-                temp_dir,
+                tmp_dir,
                 "generated.mp4"
             )
 
