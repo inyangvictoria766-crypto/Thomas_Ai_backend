@@ -446,79 +446,79 @@ def create_consistent_character_replacement(
             raise
 
 
-def _detect_segments(local_video: str) -> list[tuple[float, float]]:
+    def _detect_segments(local_video: str) -> list[tuple[float, float]]:
     
-    video = open_video(local_video)
-    manager = SceneManager()
-    manager.add_detector(AdaptiveDetector())
-    manager.detect_scenes(video)
+        video = open_video(local_video)
+        manager = SceneManager()
+        manager.add_detector(AdaptiveDetector())
+        manager.detect_scenes(video)
 
-    scenes = manager.get_scene_list()
+        scenes = manager.get_scene_list()
 
-    if len(scenes) <= 1:
-        return []
+        if len(scenes) <= 1:
+            return []
 
-    raw_segments = []
+        raw_segments = []
 
-    for start_tc, end_tc in scenes:
-        start = start_tc.get_seconds()
-        end = end_tc.get_seconds()
+        for start_tc, end_tc in scenes:
+            start = start_tc.get_seconds()
+            end = end_tc.get_seconds()
 
-        if end > start:
-            raw_segments.append((start, end))
+            if end > start:
+                raw_segments.append((start, end))
 
-    if len(raw_segments) <= 1:
-        return []
+        if len(raw_segments) <= 1:
+            return []
 
-    segments = []
+        segments = []
 
-    for start, end in raw_segments:
-        if not segments:
-            segments.append((start, end))
-            continue
+        for start, end in raw_segments:
+            if not segments:
+                segments.append((start, end))
+                continue
 
-        previous_start, previous_end = segments[-1]
+            previous_start, previous_end = segments[-1]
 
-        if end - start < min_scene_sec:
-            segments[-1] = (previous_start, end)
-        else:
-            segments.append((start, end))
+            if end - start < min_scene_sec:
+                segments[-1] = (previous_start, end)
+            else:
+                segments.append((start, end))
 
-    if len(segments) > 1:
-        last_start, last_end = segments[-1]
+        if len(segments) > 1:
+            last_start, last_end = segments[-1]
 
-        if last_end - last_start < min_scene_sec:
-            previous_start, _ = segments[-2]
-            segments[-2] = (previous_start, last_end)
-            segments.pop()
+            if last_end - last_start < min_scene_sec:
+                previous_start, _ = segments[-2]
+                segments[-2] = (previous_start, last_end)
+                segments.pop()
 
-    return segments if len(segments) > 1 else []
+        return segments if len(segments) > 1 else []
     
-def _slice_clip_fast(src: str, dst: str, start_s: float, end_s: float) -> None:
-    dur = end_s - start_s
+    def _slice_clip_fast(src: str, dst: str, start_s: float, end_s: float) -> None:
+        dur = end_s - start_s
 
-    if dur <= 0:
-        raise ValueError("Invalid video segment duration.")
+        if dur <= 0:
+            raise ValueError("Invalid video segment duration.")
 
-    _run_ffmpeg(
-        [
-            "ffmpeg", "-y",
-            "-ss", f"{start_s:.3f}",
-            "-i", src,
-            "-t", f"{dur:.3f}",
-            "-map", "0:v:0",
-            "-map", "0:a?",
-            "-c:v", "libx264",
-            "-preset", "ultrafast",
-            "-crf", "23",
-            "-c:a", "aac",
-            "-b:a", "128k",
-            "-avoid_negative_ts", "make_zero",
-            "-movflags", "+faststart",
-            dst,
-        ],
-        step_name="slice_clip"
-    ) 
+        _run_ffmpeg(
+            [
+                "ffmpeg", "-y",
+                "-ss", f"{start_s:.3f}",
+                "-i", src,
+                "-t", f"{dur:.3f}",
+                "-map", "0:v:0",
+                "-map", "0:a?",
+                "-c:v", "libx264",
+                "-preset", "ultrafast",
+                "-crf", "23",
+                "-c:a", "aac",
+                "-b:a", "128k",
+                "-avoid_negative_ts", "make_zero",
+                "-movflags", "+faststart",
+                dst,
+            ],
+            step_name="slice_clip"
+        ) 
 
 def _probe_stream_info(video_path: str) -> tuple[int, int, str]:
     try:
