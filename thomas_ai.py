@@ -836,8 +836,6 @@ def calculate_character_replace_credits(duration_seconds):
     return int(
         credits.to_integral_value(rounding=ROUND_CEILING)
     )
-
-
     
 class CreditPurchaseRequest(BaseModel):
     package: str
@@ -863,9 +861,6 @@ class GoogleLoginRequest(BaseModel):
 from fastapi import Header
 
 security = HTTPBearer(auto_error=True)
-
-
-
 
 @app.get("/payment-return", response_class=HTMLResponse)
 def payment_return():
