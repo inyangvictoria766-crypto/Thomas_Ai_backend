@@ -723,7 +723,7 @@ async def _run() -> dict:
 
         sem = asyncio.Semaphore(max_concurrency)
 
-        async def _process_shot(idx: int, start_s: float, end_s: float) -> str:  
+        async def _process_shot(idx: int, start_s: float, end_s: float) -> dict:
             seg_in = str(tmp_path / f"seg_{idx:02d}_in.mp4")  
             seg_out = str(tmp_path / f"seg_{idx:02d}_out.mp4")  
             await asyncio.to_thread(_slice_clip_fast, orig_local, seg_in, start_s, end_s)  
