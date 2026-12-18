@@ -293,7 +293,10 @@ def _save_segment(
                             character_replacement_segments.prediction_id
                         ),
                         status = EXCLUDED.status,
-                        output_url = EXCLUDED.output_url,
+                        output_url = COALESCE(
+                                 EXCLUDED.output_url,
+                                 character_replacement_segments.output_url
+                          ),
                         error = EXCLUDED.error,
                         updated_at = NOW()
                 """, (
