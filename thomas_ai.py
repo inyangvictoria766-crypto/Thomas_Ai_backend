@@ -221,17 +221,27 @@ cloudinary.config(
 
 temp_cloudinary_public_ids: list[str] = []  
 
-def _run_ffmpeg(cmd: list[str], step_name: str) -> None:  
-    proc = subprocess.run(  
-        cmd,  
-        stdout=subprocess.DEVNULL,  
-        stderr=subprocess.PIPE,  
-        text=True,  
-    )  
-    if proc.returncode != 0:  
-        err_tail = (proc.stderr or "")[-800:]  
-        raise RuntimeError(f"FFmpeg failed during {step_name}: {err_tail}")  
+def _run_ffmpeg(cmd: list[str], step_name: str) -> None:
+    try:
+        proc = subprocess.run(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=180,
+        )
 
+        if proc.returncode != 0:
+            err_tail = (proc.stderr or "")[-800:]
+            raise RuntimeError(
+                f"FFmpeg failed during {step_name}: {err_tail}"
+            )
+
+    except subprocess.TimeoutExpired:
+        raise TimeoutError(
+            f"FFmpeg timed out during {step_name} after 180 seconds."
+        )
+        
 def _download(url: str, dest: str) -> None:  
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})  
     with urllib.request.urlopen(req, timeout=120) as resp, open(dest, "wb") as out:  
