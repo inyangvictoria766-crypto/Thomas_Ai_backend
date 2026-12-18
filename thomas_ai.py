@@ -352,10 +352,11 @@ def _submit_and_poll(
                 prediction_id=pred_id
             )
 
-        elapsed = 0.0
+        
+        started_at = time.monotonic()
         consecutive_poll_errors = 0
 
-        while elapsed <= max_wait_sec:
+        while time.monotonic() - started_at <= max_wait_sec:
 
             try:
                 state = get_character_replacement_status(pred_id)
@@ -370,7 +371,6 @@ def _submit_and_poll(
                     )
 
                 time.sleep(poll_interval_sec)
-                elapsed += poll_interval_sec
                 continue
 
             status = (state.get("status") or "").lower()
