@@ -796,6 +796,7 @@ def create_consistent_character_replacement(
                  "segments": rendered_results
             }
         finally:  
+                    
             shutil.rmtree(tmp_dir, ignore_errors=True)  
             if cleanup_temp_cloudinary and temp_cloudinary_public_ids:  
                 for pub_id in temp_cloudinary_public_ids:  
@@ -803,19 +804,19 @@ def create_consistent_character_replacement(
                         cloudinary.uploader.destroy(pub_id, resource_type="video")  
                     except Exception:  
                         pass  
+            
+    
+    try:
+        asyncio.get_running_loop()
+        
+    except RuntimeError:
+        return asyncio.run(_run())
 
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            return asyncio.run(_run())
-
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            return pool.submit(
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(
                 asyncio.run,
                 _run()
             ).result()
-
-
 
 def calculate_character_replace_credits(duration_seconds):
     from decimal import Decimal, ROUND_CEILING
