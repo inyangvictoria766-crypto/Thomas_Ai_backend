@@ -427,22 +427,22 @@ def _submit_and_poll(
 
     except Exception as exc:
 
-    if segment_index is not None:
-        try:
-            _save_segment(
-                segment_index,
-                start_seconds,
-                end_seconds,
-                "error",
-                error=str(exc)[:2000]
-            )
-        except Exception as save_err:
-            print(
-                "SEGMENT ERROR SAVE FAILED:",
-                str(save_err)
-            )
+        if segment_index is not None:
+            try:
+                _save_segment(
+                    segment_index,
+                    start_seconds,
+                    end_seconds,
+                    "error",
+                    error=str(exc)[:2000]
+                )
+            except Exception as save_err:
+                print(
+                    "SEGMENT ERROR SAVE FAILED:",
+                    str(save_err)
+                )
 
-    raise
+        raise
 
 
 def _detect_segments(local_video: str) -> list[tuple[float, float]]:
