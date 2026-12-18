@@ -547,55 +547,55 @@ def _stitch_shots_fast(
     out_file: str,
     original_video: str
 ) -> None:
+
+    if not shot_files:
+        raise ValueError("No generated video segments to stitch.")
+
     work_dir = Path(out_file).parent
 
     specs = [_probe_stream_info(p) for p in shot_files]
+
     base_w, base_h, base_fps = specs[0]
 
-    all_match = all(
-        spec == (base_w, base_h, base_fps)
-        for spec in specs
-    )
+    if base_w < 2 or base_h < 2:
+        raise ValueError("Invalid video dimensions.")
 
-    files_to_concat = shot_files
+    normalized_files = []
 
-    if not all_match:
-        normalized_files = []
+    for idx, shot in enumerate(shot_files):
 
-        for idx, shot in enumerate(shot_files):
-            norm_path = str(
-                work_dir / f"norm_{idx:02d}.mp4"
-            )
+        norm_path = str(
+            work_dir / f"norm_{idx:02d}.mp4"
+        )
 
-            vf = (
-                f"scale={base_w}:{base_h}:"
-                f"force_original_aspect_ratio=decrease,"
-                f"pad={base_w}:{base_h}:(ow-iw)/2:(oh-ih)/2,"
-                f"fps={base_fps},format=yuv420p"
-            )
+        vf = (
+            f"scale={base_w}:{base_h}:"
+            f"force_original_aspect_ratio=decrease,"
+            f"pad={base_w}:{base_h}:(ow-iw)/2:(oh-ih)/2,"
+            f"fps={base_fps},format=yuv420p"
+        )
 
-            _run_ffmpeg(
-                [
-                    "ffmpeg", "-y",
-                    "-i", shot,
-                    "-vf", vf,
-                    "-an",
-                    "-c:v", "libx264",
-                    "-preset", "ultrafast",
-                    "-crf", "22",
-                    norm_path,
-                ],
-                step_name=f"normalize_shot_{idx}",
-            )
+        _run_ffmpeg(
+            [
+                "ffmpeg", "-y",
+                "-i", shot,
+                "-vf", vf,
+                "-an",
+                "-c:v", "libx264",
+                "-preset", "ultrafast",
+                "-crf", "22",
+                "-movflags", "+faststart",
+                norm_path,
+            ],
+            step_name=f"normalize_shot_{idx}",
+        )
 
-            normalized_files.append(norm_path)
-
-        files_to_concat = normalized_files
+        normalized_files.append(norm_path)
 
     list_file = work_dir / "shots.txt"
 
     with open(list_file, "w", encoding="utf-8") as fh:
-        for p in files_to_concat:
+        for p in normalized_files:
             safe = (
                 Path(p).resolve()
                 .as_posix()
@@ -603,7 +603,9 @@ def _stitch_shots_fast(
             )
             fh.write(f"file '{safe}'\n")
 
-    silent_video = str(work_dir / "stitched_silent.mp4")
+    silent_video = str(
+        work_dir / "stitched_silent.mp4"
+    )
 
     _run_ffmpeg(
         [
@@ -616,6 +618,7 @@ def _stitch_shots_fast(
             "-preset", "ultrafast",
             "-crf", "22",
             "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart",
             silent_video,
         ],
         step_name="stitch_video",
@@ -631,6 +634,7 @@ def _stitch_shots_fast(
             "-c:v", "copy",
             "-c:a", "aac",
             "-b:a", "128k",
+            "-shortest",
             "-movflags", "+faststart",
             out_file,
         ],
