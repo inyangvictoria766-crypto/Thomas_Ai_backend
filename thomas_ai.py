@@ -470,7 +470,7 @@ def _detect_segments(local_video: str) -> list[tuple[float, float]]:
 
         previous_start, previous_end = segments[-1]
 
-        if start - previous_end < min_scene_sec:
+        if end - start < min_scene_sec:
             segments[-1] = (previous_start, end)
         else:
             segments.append((start, end))
