@@ -491,7 +491,7 @@ async def replicate_edit(
                     "prompt": prompt,
                     "input_images": [original_image_url],
                     "quality": quality,
-                    "aspect_ratio": "match_input_image",
+                    "aspect_ratio": "auto",
                     "output_format": "png",
                     "number_of_images": 1
                 }
