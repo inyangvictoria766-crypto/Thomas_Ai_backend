@@ -484,7 +484,7 @@ async def replicate_edit(
         provider_request_started = True
 
         response = requests.post(
-            f"{REPLICATE_API_URL}/predictions",
+            f"{REPLICATE_API_URL}/models/{REPLICATE_MODEL}/predictions",
             headers=headers,
             json={
                 "input": {
