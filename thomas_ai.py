@@ -4478,7 +4478,16 @@ def character_replacement_status(
         status = (job[0] or "queued").lower()
         result_video_url = job[1]
 
-        if status == "completed" and result_video_url:
+        
+        if status == "completed":
+            if not result_video_url:
+                return {
+                    "generation_id": generation_id,
+                    "status": "error",
+                    "error": "Video completed, but its URL could not be retrieved.",
+                    "video": None
+                }
+
             return {
                 "generation_id": generation_id,
                 "status": "completed",
@@ -4486,6 +4495,7 @@ def character_replacement_status(
                     "url": result_video_url
                 }
             }
+        
 
         if status in ("error", "failed"):
             return {
