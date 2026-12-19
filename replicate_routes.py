@@ -499,7 +499,14 @@ async def replicate_edit(
             timeout=60
         )
 
-        response.raise_for_status()
+        if not response.ok:
+            print(
+                "REPLICATE EDIT REJECTION:",
+                response.status_code,
+                response.text[:3000],
+                flush=True
+            )
+            response.raise_for_status()
         prediction = response.json()
 
         prediction_id = prediction["id"]
