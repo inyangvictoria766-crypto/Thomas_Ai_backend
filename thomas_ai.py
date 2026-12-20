@@ -979,18 +979,21 @@ def create_consistent_character_replacement(
                 "segments": rendered_results
             }
 
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+        
+        finally:
+            
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
-        if cleanup_temp_cloudinary and temp_cloudinary_public_ids:
-            for pub_id in temp_cloudinary_public_ids:
-                try:
-                    cloudinary.uploader.destroy(
-                        pub_id,
-                        resource_type="video"
-                    )
-                except Exception:
-                    pass
+            if cleanup_temp_cloudinary and temp_cloudinary_public_ids:
+                for pub_id in temp_cloudinary_public_ids:
+                    
+                    try:
+                        cloudinary.uploader.destroy(
+                            pub_id,
+                            resource_type="video"
+                        )
+                    except Exception:
+                        pass
             
     
     try:
