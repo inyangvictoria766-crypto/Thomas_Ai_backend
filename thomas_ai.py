@@ -7432,4 +7432,323 @@ def admin_provider_allocations(
 import replicate_routes
 
 
+
+
+def process_media_finalization_job():
+    import os
+    import json
+    import urllib.request
+    import urllib.parse
+    import psycopg2
+
+    connection = None
+
+    try:
+        connection = psycopg2.connect(os.getenv("DATABASE_URL"))
+
+        with connection:
+            with connection.cursor() as cur:
+                cur.execute("""
+                    WITH next_job AS (
+                        SELECT id
+                        FROM media_finalization_jobs
+                        WHERE status = 'pending'
+                        ORDER BY created_at
+                        LIMIT 1
+                        FOR UPDATE SKIP LOCKED
+                    )
+                    UPDATE media_finalization_jobs AS jobs
+                    SET status = 'processing',
+                        attempts = attempts + 1,
+                        updated_at = CURRENT_TIMESTAMP
+                    FROM next_job
+                    WHERE jobs.id = next_job.id
+                    RETURNING
+                        jobs.generation_id,
+                        jobs.reservation_id,
+                        jobs.media_type
+                """)
+
+                job = cur.fetchone()
+
+        connection.close()
+        connection = None
+
+        if not job:
+            return
+
+        generation_id, reservation_id, media_type = job
+
+        # Get the original generation details.
+        connection = psycopg2.connect(os.getenv("DATABASE_URL"))
+
+        with connection.cursor() as cur:
+            cur.execute("""
+                SELECT user_id::text, quality, model
+                FROM generation_history
+                WHERE provider_request_id = %s
+                  AND reservation_id = %s::uuid
+                LIMIT 1
+            """, (generation_id, reservation_id))
+
+            history = cur.fetchone()
+
+        connection.close()
+        connection = None
+
+        if not history:
+            raise RuntimeError("Generation history not found.")
+
+        user_id, quality, model = history
+
+        # Check Replicate directly from the backend.
+        api_token = os.getenv("REPLICATE_API_TOKEN")
+
+        if not api_token:
+            raise RuntimeError("Replicate API token missing.")
+
+        request = urllib.request.Request(
+            "https://api.replicate.com/v1/predictions/"
+            + urllib.parse.quote(generation_id, safe=""),
+            headers={
+                "Authorization": f"Bearer {api_token}"
+            },
+            method="GET"
+        )
+
+        with urllib.request.urlopen(request, timeout=30) as response:
+            prediction = json.loads(
+                response.read().decode("utf-8")
+            )
+
+        provider_status = prediction.get("status")
+
+        # Replicate is still generating.
+        if provider_status in ("starting", "processing"):
+            connection = psycopg2.connect(os.getenv("DATABASE_URL"))
+
+            with connection:
+                with connection.cursor() as cur:
+                    cur.execute("""
+                        UPDATE media_finalization_jobs
+                        SET status = 'pending',
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE generation_id = %s
+                    """, (generation_id,))
+
+            connection.close()
+            return
+
+        # Replicate generation failed.
+        if provider_status in ("failed", "canceled"):
+            connection = psycopg2.connect(os.getenv("DATABASE_URL"))
+
+            with connection:
+                with connection.cursor() as cur:
+                    cur.execute("""
+                        UPDATE generation_history
+                        SET status = 'failed'
+                        WHERE provider_request_id = %s
+                          AND reservation_id = %s::uuid
+                    """, (generation_id, reservation_id))
+
+                    cur.execute("""
+                        UPDATE media_finalization_jobs
+                        SET status = 'failed',
+                            last_error = %s,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE generation_id = %s
+                    """, (
+                        str(prediction.get("error") or provider_status),
+                        generation_id
+                    ))
+
+            connection.close()
+            connection = None
+
+            refund_credits(
+                user_id,
+                reservation_id,
+                quality,
+                generation_type="video"
+            )
+
+            release_provider_budget(reservation_id)
+            return
+
+        if provider_status != "succeeded":
+            raise RuntimeError(
+                f"Unexpected Replicate status: {provider_status}"
+            )
+
+        output = prediction.get("output")
+
+        if isinstance(output, list):
+            output_url = output[0] if output else None
+        else:
+            output_url = output
+
+        if not output_url:
+            raise RuntimeError("Replicate returned no video output.")
+
+        # Download Replicate output and upload permanently to Cloudinary.
+        permanent_url = finalize_generated_media(
+            output_url=output_url,
+            media_type=media_type,
+            generation_id=generation_id
+        )
+
+        # Save permanent URL before marking the job completed.
+        connection = psycopg2.connect(os.getenv("DATABASE_URL"))
+
+        with connection:
+            with connection.cursor() as cur:
+                cur.execute("""
+                    UPDATE generation_history
+                    SET result_url = %s,
+                        media_type = %s,
+                        status = 'success'
+                    WHERE provider_request_id = %s
+                      AND reservation_id = %s::uuid
+                """, (
+                    permanent_url,
+                    media_type,
+                    generation_id,
+                    reservation_id
+                ))
+
+                if cur.rowcount != 1:
+                    raise RuntimeError(
+                        "Could not save permanent generation result."
+                    )
+
+                cur.execute("""
+                    UPDATE media_finalization_jobs
+                    SET status = 'completed',
+                        last_error = NULL,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE generation_id = %s
+                """, (generation_id,))
+
+        connection.close()
+        connection = None
+
+        # Settle provider accounting.
+        accounting_ok = record_generation(
+            user_id=user_id,
+            quality=quality,
+            provider="replicate",
+            reservation_id=reservation_id,
+            model=model,
+            provider_cost_usd=REPLICATE_VIDEO_ACTUAL_COST_USD
+        )
+
+        if not accounting_ok:
+            print(
+                "VIDEO ACCOUNTING PENDING:",
+                generation_id,
+                flush=True
+            )
+
+        print(
+            "VIDEO PERMANENT DELIVERY COMPLETE:",
+            generation_id,
+            flush=True
+        )
+
+    except Exception as error:
+        print(
+            "MEDIA FINALIZATION ERROR:",
+            repr(error),
+            flush=True
+        )
+
+        # Keep unfinished work available for retry.
+        try:
+            if connection:
+                connection.close()
+
+            if 'generation_id' in locals():
+                connection = psycopg2.connect(
+                    os.getenv("DATABASE_URL")
+                )
+
+                with connection:
+                    with connection.cursor() as cur:
+                        cur.execute("""
+                            UPDATE media_finalization_jobs
+                            SET status = 'pending',
+                                last_error = %s,
+                                updated_at = CURRENT_TIMESTAMP
+                            WHERE generation_id = %s
+                              AND status = 'processing'
+                        """, (str(error)[:2000], generation_id))
+
+        except Exception as retry_error:
+            print(
+                "MEDIA RETRY SAVE ERROR:",
+                repr(retry_error),
+                flush=True
+            )
+
+        finally:
+            if connection:
+                connection.close()
+
+
+def media_finalization_worker():
+    import time
+
+    print("MEDIA FINALIZATION WORKER STARTED", flush=True)
+
+    while True:
+        try:
+            process_media_finalization_job()
+
+        except Exception as error:
+            print(
+                "MEDIA WORKER LOOP ERROR:",
+                repr(error),
+                flush=True
+            )
+
+        time.sleep(10)
+
+
+@app.on_event("startup")
+def start_media_finalization_worker():
+    import threading
+    import os
+    import psycopg2
+
+    # Recover jobs interrupted by a backend restart.
+    connection = psycopg2.connect(os.getenv("DATABASE_URL"))
+
+    try:
+        with connection:
+            with connection.cursor() as cur:
+                cur.execute("""
+                    UPDATE media_finalization_jobs
+                    SET status = 'pending',
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE status = 'processing'
+                """)
+    finally:
+        connection.close()
+
+    worker = threading.Thread(
+        target=media_finalization_worker,
+        daemon=True,
+        name="ThomasAIMediaFinalizer"
+    )
+
+    worker.start()
+
+    print(
+        "MEDIA FINALIZATION BACKGROUND WORKER INITIALIZED",
+        flush=True
+    )
+    
+
+
     
