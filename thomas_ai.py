@@ -5686,6 +5686,12 @@ def setup_database():
                     DEFAULT CURRENT_TIMESTAMP
             );
         """)
+        cursor.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS
+            generation_history_reservation_unique
+            ON generation_history (reservation_id)
+            WHERE reservation_id IS NOT NULL;
+        """)
 
         cursor.execute("""
             ALTER TABLE generation_history
