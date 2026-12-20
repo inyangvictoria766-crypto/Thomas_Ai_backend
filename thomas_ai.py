@@ -184,54 +184,6 @@ PROVIDER_FUNDING_CONFIG = {
 }
 
 
-@app.get("/admin/get-replicate-webhook-secret")
-def get_replicate_webhook_secret(
-    user: dict = Depends(get_authenticated_user)
-):
-    import os
-    import urllib.request
-    import json
-
-    token = os.getenv("REPLICATE_API_TOKEN")
-
-    if not token:
-        raise HTTPException(
-            status_code=503,
-            detail="Replicate API token is missing."
-        )
-
-    request = urllib.request.Request(
-        "https://api.replicate.com/v1/webhooks/default/secret",
-        headers={
-            "Authorization": f"Bearer {token}"
-        },
-        method="GET"
-    )
-
-    try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            data = json.loads(response.read().decode("utf-8"))
-
-        secret = data.get("key")
-
-        if not secret:
-            raise HTTPException(
-                status_code=502,
-                detail="Replicate returned no signing secret."
-            )
-
-        return {"webhook_secret": secret}
-
-    except HTTPException:
-        raise
-
-    except Exception as error:
-        print("WEBHOOK SECRET RETRIEVAL ERROR:", repr(error), flush=True)
-        raise HTTPException(
-            status_code=502,
-            detail="Could not retrieve webhook signing secret."
-        )
-
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
