@@ -6025,6 +6025,18 @@ def generate_video(
                         SET provider_request_id = %s
                         WHERE reservation_id = %s::uuid
                     """, (prediction_id, reservation_id))
+
+                    cur.execute("""
+                        INSERT INTO media_finalization_jobs (
+                            generation_id,
+                            reservation_id,
+                            media_type,
+                            status
+                        )
+                        VALUES (%s, %s::uuid, 'video', 'pending')
+                        ON CONFLICT (generation_id) DO NOTHING
+                    """, (prediction_id, reservation_id))
+
         finally:
             connection.close()
 
