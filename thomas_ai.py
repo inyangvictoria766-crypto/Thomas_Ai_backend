@@ -5910,6 +5910,7 @@ def generate_video(
             connection.close()
 
     # 4. Submit the Text-to-Video prediction.
+    
     payload = {
         "input": {
             "prompt": prompt,
@@ -5920,8 +5921,14 @@ def generate_video(
             "frames_per_second": 16,
             "interpolate_output": True,
             "optimize_prompt": False
-        }
+        },
+        "webhook": (
+            "https://thomas-ai-backend-2.onrender.com"
+            "/replicate/video-webhook"
+        ),
+        "webhook_events_filter": ["completed"]
     }
+
 
     request = urllib.request.Request(
         "https://api.replicate.com/v1/models/"
