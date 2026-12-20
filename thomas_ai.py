@@ -5697,6 +5697,22 @@ def setup_database():
             ADD COLUMN IF NOT EXISTS media_type VARCHAR(20);
         """)
 
+                
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS media_finalization_jobs (
+                    id BIGSERIAL PRIMARY KEY,
+                    generation_id VARCHAR(150) NOT NULL UNIQUE,
+                    reservation_id UUID,
+                    media_type VARCHAR(20) NOT NULL,
+                    provider_output_url TEXT,
+                    status VARCHAR(20) NOT NULL DEFAULT 'pending',
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    last_error TEXT,
+                    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+                );
+         """)
+
         connection.commit()
         cursor.close()
         connection.close()
