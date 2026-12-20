@@ -7317,7 +7317,6 @@ def process_media_finalization_job():
                     )
                     UPDATE media_finalization_jobs AS jobs
                     SET status = 'processing',
-                        attempts = attempts + 1,
                         updated_at = CURRENT_TIMESTAMP
                     FROM next_job
                     WHERE jobs.id = next_job.id
