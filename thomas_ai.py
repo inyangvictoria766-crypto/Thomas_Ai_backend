@@ -964,28 +964,33 @@ def create_consistent_character_replacement(
                 final_local,
                 orig_local
                     )  
+            
             final_url = await asyncio.to_thread(
-              upload_generated_media_to_cloudinary,
-              final_local,
-                    "video",
-                    "thomas_ai/character_replacement/results"
-            )
+            upload_generated_media_to_cloudinary,
+            final_local,
+            "video",
+            "thomas_ai/character_replacement/results"
+        )
 
-            return {
-                 "video_url": final_url,
-                 "was_split": True,
-                 "segment_count": len(segments),
-                 "segments": rendered_results
-            }
-        finally:  
-                    
-            shutil.rmtree(tmp_dir, ignore_errors=True)  
-            if cleanup_temp_cloudinary and temp_cloudinary_public_ids:  
-                for pub_id in temp_cloudinary_public_ids:  
-                    try:  
-                        cloudinary.uploader.destroy(pub_id, resource_type="video")  
-                    except Exception:  
-                        pass  
+        return {
+            "video_url": final_url,
+            "was_split": True,
+            "segment_count": len(segments),
+            "segments": rendered_results
+        }
+
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+        if cleanup_temp_cloudinary and temp_cloudinary_public_ids:
+            for pub_id in temp_cloudinary_public_ids:
+                try:
+                    cloudinary.uploader.destroy(
+                        pub_id,
+                        resource_type="video"
+                    )
+                except Exception:
+                    pass
             
     
     try:
