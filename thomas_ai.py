@@ -6160,37 +6160,42 @@ def get_video_status(
         status = status_mapping.get(replicate_status, "processing")
         
         
+        
         if replicate_status == "succeeded":
             connection = psycopg2.connect(os.getenv("DATABASE_URL"))
+
             try:
-                with connection:
-                    with connection.cursor() as cur:
-                        cur.execute("""
-                            UPDATE generation_history
-                            SET status = 'success'
-                            WHERE provider_request_id = %s
-                              AND user_id = %s::uuid
-                              AND status = 'processing'
-                        """, (video_id, user["user_id"]))
+                with connection.cursor() as cur:
+                    cur.execute("""
+                        SELECT result_url
+                        FROM generation_history
+                        WHERE provider_request_id = %s
+                          AND user_id = %s::uuid
+                        LIMIT 1
+                    """, (video_id, user["user_id"]))
+
+                    saved_result = cur.fetchone()
+
             finally:
                 connection.close()
-            
-            accounting_ok = record_generation(
-                user_id=user["user_id"],
-                quality=job[1],
-                provider="replicate",
-                reservation_id=job[0],
-                model=job[2],
-                provider_cost_usd=REPLICATE_VIDEO_ACTUAL_COST_USD
-            )
 
-            if not accounting_ok:
-                print(
-                    "VIDEO ACCOUNTING PENDING:",
-                    video_id,
-                    flush=True
+            # Only settle accounting after permanent delivery.
+            if saved_result and saved_result[0]:
+                accounting_ok = record_generation(
+                    user_id=user["user_id"],
+                    quality=job[1],
+                    provider="replicate",
+                    reservation_id=job[0],
+                    model=job[2],
+                    provider_cost_usd=REPLICATE_VIDEO_ACTUAL_COST_USD
                 )
 
+                if not accounting_ok:
+                    print(
+                        "VIDEO ACCOUNTING PENDING:",
+                        video_id,
+                        flush=True
+                    )
         
         
         
