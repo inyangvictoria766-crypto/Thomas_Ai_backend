@@ -6067,11 +6067,8 @@ def generate_video(
         "credits": new_balance
     }
 
-
-# =====================================
 # REPLICATE VIDEO STATUS
 # =====================================
-
 
 @app.get("/video-status/{video_id}")
 def get_video_status(
@@ -6079,10 +6076,6 @@ def get_video_status(
     user: dict = Depends(get_authenticated_user)
 ):
     import os
-    import json
-    import urllib.request
-    import urllib.error
-    import urllib.parse
 
     if not video_id or len(video_id) > 150:
         raise HTTPException(
@@ -6090,20 +6083,25 @@ def get_video_status(
             detail="Invalid video ID."
         )
 
-    # Verify that this prediction belongs to the authenticated user.
     connection = None
+
     try:
-        connection = psycopg2.connect(os.getenv("DATABASE_URL"))
+        connection = psycopg2.connect(
+            os.getenv("DATABASE_URL")
+        )
 
         with connection.cursor() as cur:
             cur.execute("""
-                SELECT reservation_id, quality, model
+                SELECT result_url, status
                 FROM generation_history
                 WHERE provider_request_id = %s
                   AND user_id = %s::uuid
                   AND provider = 'replicate'
                 LIMIT 1
-            """, (video_id, user["user_id"]))
+            """, (
+                video_id,
+                user["user_id"]
+            ))
 
             job = cur.fetchone()
 
@@ -6113,185 +6111,44 @@ def get_video_status(
                 detail="Video job not found."
             )
 
+        permanent_url, database_status = job
+
+        if permanent_url:
+            final_status = "completed"
+
+        elif database_status == "failed":
+            final_status = "error"
+
+        else:
+            final_status = "processing"
+
+        return {
+            "status": final_status,
+            "video_id": video_id,
+            "video_url": permanent_url,
+            "error": None
+        }
+
     except HTTPException:
         raise
 
     except Exception as error:
-        print("VIDEO OWNERSHIP CHECK ERROR:", repr(error), flush=True)
+        print(
+            "VIDEO STATUS DATABASE ERROR:",
+            repr(error),
+            flush=True
+        )
+
         raise HTTPException(
             status_code=503,
-            detail="Could not verify video ownership."
+            detail="Could not retrieve video status."
         )
 
     finally:
         if connection:
             connection.close()
 
-    api_key = os.getenv("REPLICATE_API_TOKEN")
 
-    if not api_key:
-        raise HTTPException(
-            status_code=503,
-            detail="Video service is not configured."
-        )
-
-    url = (
-        "https://api.replicate.com/v1/predictions/"
-        + urllib.parse.quote(video_id, safe="")
-    )
-
-    request = urllib.request.Request(
-        url,
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json"
-        },
-        method="GET"
-    )
-
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            result = json.loads(response.read().decode("utf-8"))
-
-        replicate_status = result.get("status")
-
-        status_mapping = {
-            "starting": "processing",
-            "processing": "processing",
-            "succeeded": "completed",
-            "failed": "error",
-            "canceled": "error"
-        }
-
-        status = status_mapping.get(replicate_status, "processing")
-        
-        
-        
-        if replicate_status == "succeeded":
-            connection = psycopg2.connect(os.getenv("DATABASE_URL"))
-
-            try:
-                with connection.cursor() as cur:
-                    cur.execute("""
-                        SELECT result_url
-                        FROM generation_history
-                        WHERE provider_request_id = %s
-                          AND user_id = %s::uuid
-                        LIMIT 1
-                    """, (video_id, user["user_id"]))
-
-                    saved_result = cur.fetchone()
-
-            finally:
-                connection.close()
-
-            # Only settle accounting after permanent delivery.
-            if saved_result and saved_result[0]:
-                accounting_ok = record_generation(
-                    user_id=user["user_id"],
-                    quality=job[1],
-                    provider="replicate",
-                    reservation_id=job[0],
-                    model=job[2],
-                    provider_cost_usd=REPLICATE_VIDEO_ACTUAL_COST_USD
-                )
-
-                if not accounting_ok:
-                    print(
-                        "VIDEO ACCOUNTING PENDING:",
-                        video_id,
-                        flush=True
-                    )
-        
-        
-        
-        elif replicate_status in ("failed", "canceled"):
-            reservation_id = job[0]
-            quality = job[1]
-
-            connection = psycopg2.connect(os.getenv("DATABASE_URL"))
-            try:
-                with connection:
-                    with connection.cursor() as cur:
-                        cur.execute("""
-                            UPDATE generation_history
-                            SET status = 'failed'
-                            WHERE provider_request_id = %s
-                              AND user_id = %s::uuid
-                        """, (video_id, user["user_id"]))
-            finally:
-                connection.close()
-
-            refund_credits(
-                user["user_id"],
-                reservation_id,
-                quality,
-                generation_type="video"
-            )
-
-            release_provider_budget(reservation_id)
-        
-        
-        # Only return the permanent Cloudinary URL.
-        connection = psycopg2.connect(os.getenv("DATABASE_URL"))
-
-        try:
-            with connection.cursor() as cur:
-                cur.execute("""
-                    SELECT result_url, status
-                    FROM generation_history
-                    WHERE provider_request_id = %s
-                      AND user_id = %s::uuid
-                    LIMIT 1
-                """, (video_id, user["user_id"]))
-
-                saved_result = cur.fetchone()
-
-        finally:
-            connection.close()
-
-        permanent_url = saved_result[0] if saved_result else None
-        database_status = saved_result[1] if saved_result else "processing"
-
-        if permanent_url:
-            final_status = "completed"
-        elif database_status == "failed":
-            final_status = "error"
-        else:
-            final_status = "processing"
-
-        return {
-            "status": final_status,
-            "video_id": result.get("id"),
-            "video_url": permanent_url,
-            "error": (
-                str(result.get("error"))
-                if result.get("error")
-                else None
-            )
-        }
-
-    except urllib.error.HTTPError as error:
-        print("REPLICATE STATUS HTTP ERROR:", error.code, flush=True)
-        raise HTTPException(
-            status_code=502,
-            detail="Replicate status request failed."
-        )
-
-    except urllib.error.URLError as error:
-        print("REPLICATE STATUS CONNECTION ERROR:", repr(error.reason), flush=True)
-        raise HTTPException(
-            status_code=502,
-            detail="Could not connect to Replicate."
-        )
-
-    except Exception as error:
-        print("VIDEO STATUS ERROR:", repr(error), flush=True)
-        raise HTTPException(
-            status_code=502,
-            detail="Could not retrieve video status."
-        )
-        
 
 @app.post("/generate-image-video")
 def generate_image_video(
