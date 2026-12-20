@@ -338,15 +338,65 @@ def replicate_generate(
             flush=True
         )
 
+        
         if not generation_succeeded:
+
+            
             try:
                 thomas_ai.release_provider_budget(
                     reservation_id
                 )
+
             except Exception as release_error:
                 print(
                     "REPLICATE RELEASE ERROR:",
                     repr(release_error),
+                    flush=True
+                )
+
+            thomas_ai.refund_credits(
+                current_user["user_id"],
+                reservation_id,
+                quality
+            )
+
+        else:
+            print(
+                "REPLICATE SUCCEEDED BUT DELIVERY FAILED:",
+                prediction_id if 'prediction_id' in locals() else None,
+                "Provider cost requires accounting.",
+                flush=True
+            )
+
+            try:
+                metrics = prediction.get("metrics") or {}
+
+                model_variant = (
+                    metrics.get("model_variant") or quality
+                )
+
+                output_count = (
+                    metrics.get("image_output_count") or 1
+                )
+
+                provider_cost = (
+                    REPLICATE_PRICES[model_variant]
+                    * Decimal(str(output_count))
+                )
+
+                thomas_ai.record_generation(
+                    current_user["user_id"],
+                    quality,
+                    "replicate",
+                    reservation_id,
+                    REPLICATE_MODEL,
+                    provider_cost
+                )
+
+            except Exception as accounting_error:
+                print(
+                    "DELIVERY FAILURE ACCOUNTING ERROR:",
+                    repr(accounting_error),
                     flush=True
                 )
 
