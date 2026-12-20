@@ -7679,17 +7679,24 @@ def process_media_finalization_job():
                     os.getenv("DATABASE_URL")
                 )
 
+                
                 with connection:
                     with connection.cursor() as cur:
                         cur.execute("""
                             UPDATE media_finalization_jobs
-                            SET status = 'pending',
+                            SET status = CASE
+                                    WHEN attempts >= max_attempts
+                                    THEN 'failed'
+                                    ELSE 'pending'
+                                END,
                                 last_error = %s,
                                 updated_at = CURRENT_TIMESTAMP
                             WHERE generation_id = %s
                               AND status = 'processing'
-                        """, (str(error)[:2000], generation_id))
-
+                        """, (
+                            str(error)[:2000],
+                            generation_id
+                        ))
         except Exception as retry_error:
             print(
                 "MEDIA RETRY SAVE ERROR:",
