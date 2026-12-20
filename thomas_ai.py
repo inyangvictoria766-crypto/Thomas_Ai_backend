@@ -334,6 +334,38 @@ def finalize_generated_media(
             
 
 
+def save_generation_result(
+    reservation_id: str,
+    result_url: str,
+    media_type: str
+) -> bool:
+    """Save the permanent Cloudinary URL to generation history."""
+    if media_type not in ("image", "video"):
+        raise ValueError("Invalid media type.")
+
+    if not result_url.startswith("https://"):
+        raise ValueError("Invalid permanent media URL.")
+
+    connection = psycopg2.connect(os.getenv("DATABASE_URL"))
+
+    try:
+        with connection:
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    UPDATE generation_history
+                    SET result_url = %s,
+                        media_type = %s
+                    WHERE reservation_id = %s::uuid
+                      AND status IN ('processing', 'success')
+                    RETURNING id;
+                """, (result_url, media_type, reservation_id))
+
+                return cursor.fetchone() is not None
+    finally:
+        connection.close()
+
+
+
 def create_consistent_character_replacement(
     video_url: str,
     image_url: str,
