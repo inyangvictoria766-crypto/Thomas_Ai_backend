@@ -296,6 +296,44 @@ def download_replicate_output(
 
 
 
+def finalize_generated_media(
+    output_url: str,
+    media_type: str,
+    generation_id: str,
+    folder: str = None
+) -> str:
+    """
+    Download Replicate output, upload to Cloudinary,
+    and return the permanent Cloudinary URL.
+    """
+    import os
+    import tempfile
+
+    extension = ".mp4" if media_type == "video" else ".png"
+
+    temp_dir = tempfile.gettempdir()
+    local_path = os.path.join(
+        temp_dir,
+        f"thomas_ai_{generation_id}{extension}"
+    )
+
+    try:
+        download_replicate_output(output_url, local_path)
+
+        permanent_url = upload_generated_media_to_cloudinary(
+            local_path,
+            media_type,
+            folder
+        )
+
+        return permanent_url
+
+    finally:
+        if os.path.exists(local_path):
+            os.remove(local_path)
+            
+
+
 def create_consistent_character_replacement(
     video_url: str,
     image_url: str,
