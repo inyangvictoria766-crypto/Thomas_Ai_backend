@@ -964,9 +964,12 @@ def create_consistent_character_replacement(
                 final_local,
                 orig_local
                     )  
-            final_url = await asyncio.to_thread(  
-                _upload_video, final_local, "character_replacement_outputs", False  
-            )  
+            final_url = await asyncio.to_thread(
+              upload_generated_media_to_cloudinary,
+              final_local,
+                    "video",
+                    "thomas_ai/character_replacement/results"
+            )
 
             return {
                  "video_url": final_url,
