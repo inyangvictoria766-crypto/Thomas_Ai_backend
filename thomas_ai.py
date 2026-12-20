@@ -5640,6 +5640,7 @@ def setup_database():
             );
         """)
 
+        
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS generation_history (
                 id BIGSERIAL PRIMARY KEY,
@@ -5653,9 +5654,20 @@ def setup_database():
             );
         """)
 
+        cursor.execute("""
+            ALTER TABLE generation_history
+            ADD COLUMN IF NOT EXISTS result_url TEXT;
+        """)
+
+        cursor.execute("""
+            ALTER TABLE generation_history
+            ADD COLUMN IF NOT EXISTS media_type VARCHAR(20);
+        """)
+
         connection.commit()
         cursor.close()
         connection.close()
+        
 
         return {
             "status": "success",
