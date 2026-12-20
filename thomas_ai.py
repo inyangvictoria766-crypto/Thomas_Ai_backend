@@ -5710,8 +5710,14 @@ def setup_database():
                     last_error TEXT,
                     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
-                );
+            );
          """)
+                
+        cursor.execute("""
+                ALTER TABLE media_finalization_jobs
+                ADD COLUMN IF NOT EXISTS max_attempts INTEGER
+                NOT NULL DEFAULT 5;
+        """)
 
         connection.commit()
         cursor.close()
