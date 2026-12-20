@@ -7544,8 +7544,6 @@ def process_media_finalization_job():
                                 END,
                                 last_error = %s,
                                 updated_at = CURRENT_TIMESTAMP
-                                last_error = %s,
-                                updated_at = CURRENT_TIMESTAMP
                             WHERE generation_id = %s
                               AND status = 'processing'
                             RETURNING status
@@ -7567,7 +7565,20 @@ def process_media_finalization_job():
                         generation_type="video"
                     )
 
-                    release_provider_budget(reservation_id)
+                    if (
+                        'provider_status' in locals()
+                        and provider_status == "succeeded"
+                    ):
+                        record_generation(
+                            user_id=user_id,
+                            quality=quality,
+                            provider="replicate",
+                            reservation_id=reservation_id,
+                            model=model,
+                            provider_cost_usd=REPLICATE_VIDEO_ACTUAL_COST_USD
+                        )
+                    else:
+                        release_provider_budget(reservation_id)
 
         except Exception as retry_error:
             print(
@@ -7579,7 +7590,6 @@ def process_media_finalization_job():
         finally:
             if connection:
                 connection.close()
-
 
 def media_finalization_worker():
     import time
