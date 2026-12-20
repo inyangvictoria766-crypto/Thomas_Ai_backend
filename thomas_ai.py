@@ -265,7 +265,10 @@ def download_replicate_output(
     if not output_url.startswith("https://"):
         raise ValueError("Invalid Replicate output URL.")
 
-    os.makedirs(os.path.dirname(destination_path), exist_ok=True)
+    os.makedirs(
+    os.path.dirname(os.path.abspath(destination_path)),
+    exist_ok=True
+    )
 
     request = urllib.request.Request(
         output_url,
