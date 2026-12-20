@@ -966,18 +966,18 @@ def create_consistent_character_replacement(
                     )  
             
             final_url = await asyncio.to_thread(
-            upload_generated_media_to_cloudinary,
-            final_local,
-            "video",
-            "thomas_ai/character_replacement/results"
-        )
+                upload_generated_media_to_cloudinary,
+                final_local,
+                "video",
+                "thomas_ai/character_replacement/results"
+            )
 
-        return {
-            "video_url": final_url,
-            "was_split": True,
-            "segment_count": len(segments),
-            "segments": rendered_results
-        }
+            return {
+                "video_url": final_url,
+                "was_split": True,
+                "segment_count": len(segments),
+                "segments": rendered_results
+            }
 
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
