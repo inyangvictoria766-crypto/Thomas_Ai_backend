@@ -7684,11 +7684,14 @@ def process_media_finalization_job():
                     with connection.cursor() as cur:
                         cur.execute("""
                             UPDATE media_finalization_jobs
-                            SET status = CASE
-                                    WHEN attempts >= max_attempts
+                            SET attempts = attempts + 1,
+                                status = CASE
+                                    WHEN attempts + 1 >= max_attempts
                                     THEN 'failed'
                                     ELSE 'pending'
                                 END,
+                                last_error = %s,
+                                updated_at = CURRENT_TIMESTAMP
                                 last_error = %s,
                                 updated_at = CURRENT_TIMESTAMP
                             WHERE generation_id = %s
