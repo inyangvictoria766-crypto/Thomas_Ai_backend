@@ -7662,6 +7662,7 @@ def process_media_finalization_job():
             flush=True
         )
 
+    
     except Exception as error:
         print(
             "MEDIA FINALIZATION ERROR:",
@@ -7669,17 +7670,16 @@ def process_media_finalization_job():
             flush=True
         )
 
-        # Keep unfinished work available for retry.
         try:
             if connection:
                 connection.close()
+                connection = None
 
             if 'generation_id' in locals():
                 connection = psycopg2.connect(
                     os.getenv("DATABASE_URL")
                 )
 
-                
                 with connection:
                     with connection.cursor() as cur:
                         cur.execute("""
@@ -7693,10 +7693,27 @@ def process_media_finalization_job():
                                 updated_at = CURRENT_TIMESTAMP
                             WHERE generation_id = %s
                               AND status = 'processing'
+                            RETURNING status
                         """, (
                             str(error)[:2000],
                             generation_id
                         ))
+
+                        failed_job = cur.fetchone()
+
+                connection.close()
+                connection = None
+
+                if failed_job and failed_job[0] == "failed":
+                    refund_credits(
+                        user_id,
+                        reservation_id,
+                        quality,
+                        generation_type="video"
+                    )
+
+                    release_provider_budget(reservation_id)
+
         except Exception as retry_error:
             print(
                 "MEDIA RETRY SAVE ERROR:",
