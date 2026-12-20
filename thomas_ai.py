@@ -890,11 +890,11 @@ def create_consistent_character_replacement(
                 )
 
                 final_url = await asyncio.to_thread(
-                    _upload_video,
+                    upload_generated_media_to_cloudinary,
                     final_local,
+                    "video",
                     "thomas_ai/character_replacement/results"
                 )
-
                 return {
                     "video_url": final_url,
                     "was_split": False,
