@@ -6191,17 +6191,39 @@ def get_video_status(
 
             release_provider_budget(reservation_id)
         
-        output = result.get("output")
-        video_url = None
-        if isinstance(output, str):
-            video_url = output
-        elif isinstance(output, list) and output:
-            video_url = output[0]
+        
+        # Only return the permanent Cloudinary URL.
+        connection = psycopg2.connect(os.getenv("DATABASE_URL"))
+
+        try:
+            with connection.cursor() as cur:
+                cur.execute("""
+                    SELECT result_url, status
+                    FROM generation_history
+                    WHERE provider_request_id = %s
+                      AND user_id = %s::uuid
+                    LIMIT 1
+                """, (video_id, user["user_id"]))
+
+                saved_result = cur.fetchone()
+
+        finally:
+            connection.close()
+
+        permanent_url = saved_result[0] if saved_result else None
+        database_status = saved_result[1] if saved_result else "processing"
+
+        if permanent_url:
+            final_status = "completed"
+        elif database_status == "failed":
+            final_status = "error"
+        else:
+            final_status = "processing"
 
         return {
-            "status": status,
+            "status": final_status,
             "video_id": result.get("id"),
-            "video_url": video_url,
+            "video_url": permanent_url,
             "error": (
                 str(result.get("error"))
                 if result.get("error")
