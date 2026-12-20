@@ -253,6 +253,46 @@ def upload_generated_media_to_cloudinary(
 
 
 
+
+def download_replicate_output(
+    output_url: str,
+    destination_path: str
+) -> str:
+    """Download a completed Replicate output to local storage."""
+    import os
+    import urllib.request
+
+    if not output_url.startswith("https://"):
+        raise ValueError("Invalid Replicate output URL.")
+
+    os.makedirs(os.path.dirname(destination_path), exist_ok=True)
+
+    request = urllib.request.Request(
+        output_url,
+        headers={"User-Agent": "ThomasAI/1.0"}
+    )
+
+    with urllib.request.urlopen(request, timeout=120) as response:
+        if response.status != 200:
+            raise RuntimeError(
+                f"Replicate download failed: HTTP {response.status}"
+            )
+
+        with open(destination_path, "wb") as output_file:
+            while True:
+                chunk = response.read(1024 * 1024)
+                if not chunk:
+                    break
+                output_file.write(chunk)
+
+    if not os.path.isfile(destination_path) or os.path.getsize(destination_path) == 0:
+        raise RuntimeError("Downloaded output is empty.")
+
+    return destination_path
+    
+
+
+
 def create_consistent_character_replacement(
     video_url: str,
     image_url: str,
