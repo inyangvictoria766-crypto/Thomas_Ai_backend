@@ -195,6 +195,64 @@ import urllib.request
 from scenedetect import AdaptiveDetector, open_video, SceneManager
 
 
+
+def upload_generated_media_to_cloudinary(
+    local_path: str,
+    media_type: str,
+    folder: str = None
+) -> str:
+    """
+    Upload generated images or videos to Cloudinary.
+    Returns the permanent secure URL.
+    """
+    import os
+    import cloudinary
+    import cloudinary.uploader
+
+    media_type = media_type.lower().strip()
+
+    if media_type not in ("image", "video"):
+        raise ValueError("Media type must be image or video.")
+
+    if not os.path.isfile(local_path):
+        raise FileNotFoundError(
+            f"Generated file not found: {local_path}"
+        )
+
+    cloudinary.config(
+        cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME"),
+        api_key=os.getenv("CLOUDINARY_API_KEY"),
+        api_secret=os.getenv("CLOUDINARY_API_SECRET"),
+    )
+
+    if not all([
+        os.getenv("CLOUDINARY_CLOUD_NAME"),
+        os.getenv("CLOUDINARY_API_KEY"),
+        os.getenv("CLOUDINARY_API_SECRET")
+    ]):
+        raise ValueError("Cloudinary configuration is incomplete.")
+
+    if folder is None:
+        folder = f"thomas_ai/generated_{media_type}s"
+
+    uploaded = cloudinary.uploader.upload(
+        local_path,
+        resource_type=media_type,
+        folder=folder,
+        timeout=600
+    )
+
+    secure_url = uploaded.get("secure_url")
+
+    if not secure_url:
+        raise ValueError(
+            f"Cloudinary {media_type} upload returned no secure URL."
+        )
+
+    return secure_url
+
+
+
 def create_consistent_character_replacement(
     video_url: str,
     image_url: str,
