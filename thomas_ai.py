@@ -599,6 +599,7 @@ def create_consistent_character_replacement(
                             flush=True
                           )
 
+                    
                     if segment_index is not None:
                         _save_segment(
                             segment_index,
@@ -606,7 +607,8 @@ def create_consistent_character_replacement(
                             end_seconds,
                             "completed",
                             prediction_id=pred_id,
-                            output_url=output_url
+                            output_url=output_url,
+                            metrics=metrics
                         )
 
                     return {
