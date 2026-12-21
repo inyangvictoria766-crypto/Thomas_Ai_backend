@@ -448,20 +448,23 @@ def create_consistent_character_replacement(
             return output  
         raise ValueError(f"Missing output URL in prediction response: {payload}")  
 
-
+    
+    
     def _save_segment(
-        segment_index,
+         segment_index,
         start_seconds,
         end_seconds,
         status,
         prediction_id=None,
         output_url=None,
-        error=None
+        error=None,
+        metrics=None
     ):
+        import json
+
         connection = psycopg2.connect(os.getenv("DATABASE_URL"))
 
         try:
-            
             with connection:
                 with connection.cursor() as cursor:
                     cursor.execute("""
@@ -474,9 +477,13 @@ def create_consistent_character_replacement(
                             status,
                             output_url,
                             error,
+                            metrics,
                             updated_at
                         )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                        VALUES (
+                            %s, %s, %s, %s, %s, %s, %s, %s,
+                            %s::jsonb, NOW()
+                         )
                         ON CONFLICT (generation_id, segment_index)
                         DO UPDATE SET
                             prediction_id = COALESCE(
@@ -485,10 +492,14 @@ def create_consistent_character_replacement(
                             ),
                             status = EXCLUDED.status,
                             output_url = COALESCE(
-                                     EXCLUDED.output_url,
-                                     character_replacement_segments.output_url
-                              ),
+                                EXCLUDED.output_url,
+                                character_replacement_segments.output_url
+                            ),
                             error = EXCLUDED.error,
+                            metrics = COALESCE(
+                                EXCLUDED.metrics,
+                                character_replacement_segments.metrics
+                            ),
                             updated_at = NOW()
                     """, (
                         generation_id,
@@ -498,12 +509,13 @@ def create_consistent_character_replacement(
                         prediction_id,
                         status,
                         output_url,
-                        error
+                        error,
+                        json.dumps(metrics) if metrics is not None else None
                     ))
         finally:
             connection.close()
 
-
+    
     def _submit_and_poll(
         clip_url: str,
         segment_index=None,
