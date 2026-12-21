@@ -4408,6 +4408,7 @@ def run_character_replacement_worker(
                         finalization_updated_at = NOW()
                     WHERE generation_id = %s
                     AND user_id = %s
+                
                 """, (
                     final_video_url,
                     json.dumps({
@@ -4420,6 +4421,16 @@ def run_character_replacement_worker(
                     user_id
                 ))
 
+                if cursor.rowcount != 1:
+                    raise RuntimeError(
+                        "Successful generation did not update exactly one job."
+                    )
+
+                print(
+                    "CHARACTER REPLACEMENT DATABASE SAVE COMPLETE:",
+                    generation_id,
+                    flush=True
+                )
     except Exception as exc:
         print(
             "SUCCESSFUL GENERATION DATABASE SAVE FAILED:",
