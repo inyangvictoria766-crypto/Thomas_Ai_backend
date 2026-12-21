@@ -6365,6 +6365,7 @@ def generate_image_video(
             detail="Submission status is uncertain. Please contact support."
         )
 
+    
     # 5. Save Replicate's prediction ID for status polling.
     try:
         connection = psycopg2.connect(os.getenv("DATABASE_URL"))
@@ -6376,13 +6377,30 @@ def generate_image_video(
                         SET provider_request_id = %s
                         WHERE reservation_id = %s::uuid
                     """, (prediction_id, reservation_id))
+
+                    if cur.rowcount != 1:
+                        raise RuntimeError(
+                            "Could not match generation_history record."
+                        )
+
+                    # 6. Queue video for Cloudinary finalization.
+                    cur.execute("""
+                        INSERT INTO media_finalization_jobs (
+                            generation_id,
+                            reservation_id,
+                            media_type,
+                            status
+                        )
+                        VALUES (%s, %s::uuid, 'video', 'pending')
+                        ON CONFLICT (generation_id) DO NOTHING
+                    """, (prediction_id, reservation_id))
+
         finally:
             connection.close()
 
     except Exception as error:
-        # Do not refund a job that Replicate may already be generating.
         print(
-            "VIDEO PREDICTION ID SAVE ERROR:",
+            "VIDEO TRACKING OR QUEUE ERROR:",
             repr(error),
             "PREDICTION:",
             prediction_id,
@@ -6399,7 +6417,7 @@ def generate_image_video(
         "video_id": prediction_id,
         "reservation_id": reservation_id,
         "credits": new_balance
-        }
+    }
         
         
 
