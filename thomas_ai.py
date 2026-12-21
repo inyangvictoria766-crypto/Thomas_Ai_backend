@@ -576,6 +576,16 @@ def create_consistent_character_replacement(
                         )
 
                     metrics = state.get("metrics") or {}
+                    print(
+                            "CHARACTER REPLACEMENT REPLICATE RESPONSE:",
+                         {
+                          "prediction_id": pred_id,
+                          "metrics": metrics,
+                          "status": state.get("status"),
+                          "completed_at": state.get("completed_at")
+                          },  
+                            flush=True
+                          )
 
                     if segment_index is not None:
                         _save_segment(
