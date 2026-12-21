@@ -4298,6 +4298,7 @@ def run_character_replacement_worker(
     duration,
     resolution="480p"
 ):
+    import json
     connection = None
 
     try:
