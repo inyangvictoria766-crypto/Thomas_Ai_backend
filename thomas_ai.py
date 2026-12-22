@@ -7677,7 +7677,7 @@ def media_finalization_worker():
                 flush=True
             )
 
-        time.sleep(10)
+        time.sleep(2)
 
 
 @app.on_event("startup")
