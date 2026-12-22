@@ -240,7 +240,7 @@ def upload_generated_media_to_cloudinary(
         local_path,
         resource_type=media_type,
         folder=folder,
-        timeout=600
+        timeout=1200
     )
 
     secure_url = uploaded.get("secure_url")
