@@ -276,7 +276,7 @@ def download_replicate_output(
         headers={"User-Agent": "ThomasAI/1.0"}
     )
 
-    with urllib.request.urlopen(request, timeout=120) as response:
+    with urllib.request.urlopen(request, timeout=1200) as response:
         if response.status != 200:
             raise RuntimeError(
                 f"Replicate download failed: HTTP {response.status}"
