@@ -636,6 +636,7 @@ def replicate_generate(
 
 
 
+
 @app.post("/replicate/edit")
 async def replicate_edit(
     prompt: str = Form(...),
@@ -705,7 +706,7 @@ async def replicate_edit(
             }
         )
 
-    # HASH THE ACTUAL IMAGE CONTENT.
+    # HASH IMAGE CONTENT AND REQUEST SETTINGS
     image_hash = hashlib.sha256(image_data).hexdigest()
 
     request_payload = (
@@ -845,14 +846,14 @@ async def replicate_edit(
             detail="Replicate budget unavailable."
         )
 
+    # GENERATION STATE
     generation_succeeded = False
-    replicate_failed = False
     provider_request_started = False
     submission_uncertain = False
+    replicate_failed = False
 
     prediction_id = None
     prediction = {}
-    accounting_recorded = False
 
     try:
 
@@ -908,10 +909,12 @@ async def replicate_edit(
             submission_uncertain = True
             raise
 
+        # SERVER ERRORS MAY HAVE AN UNCERTAIN OUTCOME
         if response.status_code >= 500:
             submission_uncertain = True
             response.raise_for_status()
 
+        # DEFINITE PROVIDER REJECTION
         if response.status_code >= 400:
             replicate_failed = True
 
@@ -924,6 +927,7 @@ async def replicate_edit(
 
             response.raise_for_status()
 
+        # READ SUBMISSION RESPONSE
         try:
             prediction = response.json()
         except Exception:
@@ -941,12 +945,16 @@ async def replicate_edit(
             )
 
         # SAVE PREDICTION ID BEFORE POLLING
-        thomas_ai.update_image_request_status(
-            current_user["user_id"],
-            request_id,
-            "processing",
-            prediction_id=prediction_id
-        )
+        try:
+            thomas_ai.update_image_request_status(
+                current_user["user_id"],
+                request_id,
+                "processing",
+                prediction_id=prediction_id
+            )
+        except Exception:
+            submission_uncertain = True
+            raise
 
         # POLL REPLICATE
         deadline = time.time() + 240
@@ -993,14 +1001,23 @@ async def replicate_edit(
         # RECORD PROVIDER COST
         provider_cost = REPLICATE_PRICES[quality]
 
-        accounting_recorded = thomas_ai.record_generation(
-            current_user["user_id"],
-            quality,
-            "replicate",
-            reservation_id,
-            REPLICATE_MODEL,
-            provider_cost
-        )
+        try:
+            accounting_recorded = thomas_ai.record_generation(
+                current_user["user_id"],
+                quality,
+                "replicate",
+                reservation_id,
+                REPLICATE_MODEL,
+                provider_cost
+            )
+        except Exception as accounting_error:
+            accounting_recorded = False
+
+            print(
+                "REPLICATE EDIT ACCOUNTING ERROR:",
+                repr(accounting_error),
+                flush=True
+            )
 
         # GET GENERATED IMAGE
         output = prediction.get("output")
@@ -1022,6 +1039,11 @@ async def replicate_edit(
         )
 
         image_response.raise_for_status()
+
+        if not image_response.content:
+            raise RuntimeError(
+                "Downloaded edited image is empty."
+            )
 
         # SAVE PERMANENT IMAGE TO CLOUDINARY
         upload = thomas_ai.cloudinary.uploader.upload(
@@ -1085,9 +1107,55 @@ async def replicate_edit(
             flush=True
         )
 
-        # UNCERTAIN PROVIDER OUTCOME:
-        # Keep credits and provider budget reserved.
-        if submission_uncertain:
+        # REPLICATE SUCCEEDED:
+        # Preserve credits and provider accounting.
+        if generation_succeeded:
+
+            # RETRY IDEMPOTENT PROVIDER ACCOUNTING
+            try:
+                accounting_recorded = thomas_ai.record_generation(
+                    current_user["user_id"],
+                    quality,
+                    "replicate",
+                    reservation_id,
+                    REPLICATE_MODEL,
+                    REPLICATE_PRICES[quality]
+                )
+            except Exception as accounting_error:
+                print(
+                    "EDIT RECOVERY ACCOUNTING ERROR:",
+                    repr(accounting_error),
+                    flush=True
+                )
+
+            # MARK DELIVERY AS PENDING
+            try:
+                thomas_ai.update_image_request_status(
+                    current_user["user_id"],
+                    request_id,
+                    "delivery_pending",
+                    prediction_id=prediction_id,
+                    error_message=str(error)[:1000]
+                )
+            except Exception as status_error:
+                print(
+                    "EDIT DELIVERY STATUS ERROR:",
+                    repr(status_error),
+                    flush=True
+                )
+
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    "Editing succeeded, but image delivery is pending. "
+                    "Do not submit this request again."
+                )
+            )
+
+        # UNCERTAIN PROVIDER OUTCOME
+        if submission_uncertain or (
+            provider_request_started and not replicate_failed
+        ):
 
             try:
                 thomas_ai.update_image_request_status(
@@ -1112,35 +1180,32 @@ async def replicate_edit(
                 )
             )
 
-        # DEFINITE FAILURE OR DELIVERY FAILURE
-        if (
-            not provider_request_started
-            or replicate_failed
-            or generation_succeeded
-        ):
+        # DEFINITE FAILURE BEFORE SUCCESSFUL GENERATION
+        if not provider_request_started or replicate_failed:
 
-            # Only release provider budget when Replicate
-            # definitely did not generate an image.
-            if not provider_request_started or replicate_failed:
+            try:
+                thomas_ai.release_provider_budget(
+                    reservation_id
+                )
+            except Exception as release_error:
+                print(
+                    "EDIT RELEASE ERROR:",
+                    repr(release_error),
+                    flush=True
+                )
 
-                try:
-                    thomas_ai.release_provider_budget(
-                        reservation_id
-                    )
-                except Exception as release_error:
-                    print(
-                        "EDIT RELEASE ERROR:",
-                        repr(release_error),
-                        flush=True
-                    )
-
-            # If generation succeeded, provider cost has
-            # already been recorded above. Preserve that record.
-            thomas_ai.refund_credits(
-                current_user["user_id"],
-                reservation_id,
-                quality
-            )
+            try:
+                thomas_ai.refund_credits(
+                    current_user["user_id"],
+                    reservation_id,
+                    quality
+                )
+            except Exception as refund_error:
+                print(
+                    "EDIT REFUND ERROR:",
+                    repr(refund_error),
+                    flush=True
+                )
 
             try:
                 thomas_ai.update_image_request_status(
@@ -1161,6 +1226,9 @@ async def replicate_edit(
             status_code=502,
             detail="Image editing failed."
         )
+
+
+
 
 
 
