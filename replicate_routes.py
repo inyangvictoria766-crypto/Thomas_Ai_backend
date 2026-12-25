@@ -2173,3 +2173,64 @@ def get_audio_video_status(
             "recorded" if accounting_ok else "pending"
         )
     }
+
+
+
+
+@app.get("/replicate/image-status/{request_id}")
+def get_image_request_status(
+    request_id: str,
+    current_user: dict = Depends(
+        thomas_ai.get_authenticated_user
+    )
+):
+    try:
+        parsed_request_id = uuid.UUID(request_id)
+    except (ValueError, TypeError):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid image request ID."
+        )
+
+    connection = psycopg2.connect(
+        os.getenv("DATABASE_URL")
+    )
+
+    try:
+        with connection.cursor() as cur:
+            cur.execute("""
+                SELECT
+                    status,
+                    result_url,
+                    error_message,
+                    provider_prediction_id
+                FROM generation_requests
+                WHERE user_id = %s::uuid
+                  AND request_id = %s
+                LIMIT 1
+            """, (
+                current_user["user_id"],
+                str(parsed_request_id)
+            ))
+
+            job = cur.fetchone()
+
+    finally:
+        connection.close()
+
+    if not job:
+        raise HTTPException(
+            status_code=404,
+            detail="Image request not found."
+        )
+
+    status, result_url, error_message, prediction_id = job
+
+    return {
+        "status": status,
+        "image": result_url,
+        "error": error_message,
+        "prediction_id": prediction_id
+    }
+    
+
