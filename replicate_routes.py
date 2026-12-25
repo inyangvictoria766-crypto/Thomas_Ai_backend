@@ -99,7 +99,6 @@ def replicate_generate(
 
     credits_used = expected_credits
 
-    # Hash all generation settings that affect the output.
     request_payload = (
         f"{prompt}|{quality}|1:1|png|1|auto|opaque"
     )
@@ -108,7 +107,7 @@ def replicate_generate(
         request_payload.encode("utf-8")
     ).hexdigest()
 
-    # Reserve credits and register this request atomically.
+    # ATOMIC CUSTOMER RESERVATION
     reservation = thomas_ai.reserve_image_request(
         current_user["user_id"],
         request_id,
@@ -121,7 +120,7 @@ def replicate_generate(
     reservation_id = reservation["reservation_id"]
     new_balance = reservation["balance"]
 
-    # Handle an existing request instead of generating again.
+    # HANDLE EXISTING REQUEST
     if not reservation["is_new"]:
 
         existing_status = reservation["status"]
@@ -159,12 +158,12 @@ def replicate_generate(
             }
         )
 
+    # PROVIDER BUDGET RESERVATION
     provider_cost_estimate = (
         REPLICATE_PRICES[quality]
         * REPLICATE_RESERVATION_MULTIPLIER
     )
 
-    # Reserve provider budget.
     try:
         budget_reserved = (
             thomas_ai.reserve_provider_budget(
@@ -237,14 +236,13 @@ def replicate_generate(
     provider_submission_started = False
     submission_uncertain = False
     provider_failed = False
-    delivery_succeeded = False
 
     prediction_id = None
     prediction = {}
 
     try:
 
-        # Record that provider submission is about to begin.
+        # MARK SUBMISSION
         thomas_ai.update_image_request_status(
             current_user["user_id"],
             request_id,
@@ -253,6 +251,7 @@ def replicate_generate(
 
         provider_submission_started = True
 
+        # SUBMIT TO REPLICATE
         try:
             response = requests.post(
                 f"{REPLICATE_API_URL}/models/{REPLICATE_MODEL}/predictions",
@@ -272,7 +271,6 @@ def replicate_generate(
             )
 
         except Exception:
-            # Replicate may have accepted the request.
             submission_uncertain = True
             raise
 
@@ -296,14 +294,19 @@ def replicate_generate(
                 "Replicate returned no prediction ID."
             )
 
-        # Persist prediction ID before polling.
-        thomas_ai.update_image_request_status(
-            current_user["user_id"],
-            request_id,
-            "processing",
-            prediction_id=prediction_id
-        )
+        # SAVE PREDICTION ID BEFORE POLLING
+        try:
+            thomas_ai.update_image_request_status(
+                current_user["user_id"],
+                request_id,
+                "processing",
+                prediction_id=prediction_id
+            )
+        except Exception:
+            submission_uncertain = True
+            raise
 
+        # POLL REPLICATE
         deadline = time.time() + 240
 
         while time.time() < deadline:
@@ -330,6 +333,7 @@ def replicate_generate(
 
             if status in ("failed", "canceled"):
                 provider_failed = True
+
                 raise RuntimeError(
                     prediction.get("error")
                     or f"Replicate prediction {status}."
@@ -339,16 +343,16 @@ def replicate_generate(
 
         if not generation_succeeded:
             submission_uncertain = True
-            raise RuntimeError(
+
+            raise TimeoutError(
                 "Replicate generation is still processing."
             )
 
+        # EXTRACT OUTPUT
         output = prediction.get("output")
-        image_url = None
 
         if isinstance(output, list):
-            if output:
-                image_url = output[0]
+            image_url = output[0] if output else None
             output_count = len(output)
         else:
             image_url = output
@@ -359,16 +363,22 @@ def replicate_generate(
                 "Replicate returned no image."
             )
 
-        # Download temporary Replicate output.
+        # DOWNLOAD TEMPORARY IMAGE
         image_response = requests.get(
             image_url,
             timeout=90
         )
 
         image_response.raise_for_status()
+
         image_data = image_response.content
 
-        # Upload permanent image to Cloudinary.
+        if not image_data:
+            raise RuntimeError(
+                "Downloaded image is empty."
+            )
+
+        # UPLOAD PERMANENT IMAGE
         upload = thomas_ai.cloudinary.uploader.upload(
             image_data,
             folder="thomas_ai/generated",
@@ -382,8 +392,7 @@ def replicate_generate(
                 "Cloudinary returned no image URL."
             )
 
-        delivery_succeeded = True
-
+        # RECORD PROVIDER ACCOUNTING
         metrics = prediction.get("metrics") or {}
 
         model_variant = (
@@ -415,10 +424,10 @@ def replicate_generate(
                     )
                 )
 
-            except Exception as error:
+            except Exception as accounting_error:
                 print(
                     "REPLICATE ACCOUNTING ERROR:",
-                    repr(error),
+                    repr(accounting_error),
                     flush=True
                 )
 
@@ -454,7 +463,7 @@ def replicate_generate(
             flush=True
         )
 
-        # Mark request completed only after permanent storage.
+        # MARK COMPLETED
         thomas_ai.update_image_request_status(
             current_user["user_id"],
             request_id,
@@ -487,9 +496,72 @@ def replicate_generate(
             flush=True
         )
 
-        # Provider may have accepted the request.
-        # Keep credits and budget reserved; do not resubmit.
-        if submission_uncertain:
+        # REPLICATE SUCCEEDED:
+        # Never refund or release provider budget.
+        if generation_succeeded:
+
+            # Retry idempotent provider accounting.
+            try:
+                metrics = prediction.get("metrics") or {}
+
+                model_variant = (
+                    metrics.get("model_variant") or quality
+                )
+
+                output_count = (
+                    metrics.get("image_output_count") or 1
+                )
+
+                if model_variant in REPLICATE_PRICES:
+
+                    provider_cost = (
+                        REPLICATE_PRICES[model_variant]
+                        * Decimal(str(output_count))
+                    )
+
+                    thomas_ai.record_generation(
+                        current_user["user_id"],
+                        quality,
+                        "replicate",
+                        reservation_id,
+                        REPLICATE_MODEL,
+                        provider_cost
+                    )
+
+            except Exception as accounting_error:
+                print(
+                    "DELIVERY RECOVERY ACCOUNTING ERROR:",
+                    repr(accounting_error),
+                    flush=True
+                )
+
+            try:
+                thomas_ai.update_image_request_status(
+                    current_user["user_id"],
+                    request_id,
+                    "delivery_pending",
+                    prediction_id=prediction_id,
+                    error_message=str(error)[:1000]
+                )
+            except Exception as status_error:
+                print(
+                    "IMAGE DELIVERY STATUS ERROR:",
+                    repr(status_error),
+                    flush=True
+                )
+
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    "Generation succeeded, but image delivery is pending. "
+                    "Do not submit this request again."
+                )
+            )
+
+        # UNCERTAIN PROVIDER OUTCOME
+        if submission_uncertain or (
+            provider_submission_started and not provider_failed
+        ):
 
             try:
                 thomas_ai.update_image_request_status(
@@ -510,56 +582,12 @@ def replicate_generate(
                 status_code=502,
                 detail=(
                     "Generation outcome is uncertain. "
-                    "Do not retry using a new request ID yet."
+                    "Do not resubmit this request."
                 )
             )
 
-        # Provider succeeded, but image delivery failed.
-        if generation_succeeded and not delivery_succeeded:
-
-            print(
-                "REPLICATE SUCCEEDED BUT DELIVERY FAILED:",
-                prediction_id,
-                flush=True
-            )
-
-            try:
-                metrics = prediction.get("metrics") or {}
-
-                model_variant = (
-                    metrics.get("model_variant") or quality
-                )
-
-                output_count = (
-                    metrics.get("image_output_count") or 1
-                )
-
-                if model_variant in REPLICATE_PRICES:
-                    provider_cost = (
-                        REPLICATE_PRICES[model_variant]
-                        * Decimal(str(output_count))
-                    )
-
-                    thomas_ai.record_generation(
-                        current_user["user_id"],
-                        quality,
-                        "replicate",
-                        reservation_id,
-                        REPLICATE_MODEL,
-                        provider_cost
-                    )
-
-            except Exception as accounting_error:
-                print(
-                    "DELIVERY FAILURE ACCOUNTING ERROR:",
-                    repr(accounting_error),
-                    flush=True
-                )
-
-        # Definite failure or failure before provider submission.
-        if provider_failed or not provider_submission_started or (
-            generation_succeeded and not delivery_succeeded
-        ):
+        # DEFINITE FAILURE
+        if provider_failed or not provider_submission_started:
 
             try:
                 thomas_ai.release_provider_budget(
@@ -572,11 +600,18 @@ def replicate_generate(
                     flush=True
                 )
 
-            thomas_ai.refund_credits(
-                current_user["user_id"],
-                reservation_id,
-                quality
-            )
+            try:
+                thomas_ai.refund_credits(
+                    current_user["user_id"],
+                    reservation_id,
+                    quality
+                )
+            except Exception as refund_error:
+                print(
+                    "REPLICATE REFUND ERROR:",
+                    repr(refund_error),
+                    flush=True
+                )
 
             try:
                 thomas_ai.update_image_request_status(
@@ -597,7 +632,7 @@ def replicate_generate(
             status_code=502,
             detail="Replicate image generation failed."
         )
-        
+
 
 
 
