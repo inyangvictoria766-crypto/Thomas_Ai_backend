@@ -1230,6 +1230,384 @@ async def replicate_edit(
 
 
 
+@app.post("/replicate/image-recover/{request_id}")
+def recover_image_request(
+    request_id: str,
+    current_user: dict = Depends(
+        thomas_ai.get_authenticated_user
+    )
+):
+    # VALIDATE REQUEST ID
+    try:
+        parsed_request_id = uuid.UUID(request_id)
+    except (ValueError, TypeError):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid image request ID."
+        )
+
+    user_id = current_user["user_id"]
+
+    # LOAD ORIGINAL REQUEST
+    connection = None
+
+    try:
+        connection = psycopg2.connect(
+            os.getenv("DATABASE_URL")
+        )
+
+        with connection.cursor() as cur:
+            cur.execute("""
+                SELECT
+                    generation_type,
+                    reservation_id,
+                    quality,
+                    status,
+                    result_url,
+                    provider_prediction_id
+                FROM generation_requests
+                WHERE user_id = %s::uuid
+                  AND request_id = %s::uuid
+                LIMIT 1
+            """, (
+                user_id,
+                str(parsed_request_id)
+            ))
+
+            job = cur.fetchone()
+
+    finally:
+        if connection:
+            connection.close()
+
+    if not job:
+        raise HTTPException(
+            status_code=404,
+            detail="Image request not found."
+        )
+
+    (
+        generation_type,
+        reservation_id,
+        quality,
+        saved_status,
+        saved_result_url,
+        prediction_id
+    ) = job
+
+    # ALREADY COMPLETED
+    if saved_status == "completed" and saved_result_url:
+        return {
+            "status": "completed",
+            "image": saved_result_url,
+            "recovered": True
+        }
+
+    # VALIDATE GENERATION TYPE
+    if generation_type not in {
+        "image_generate",
+        "image_edit"
+    }:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported generation type."
+        )
+
+    # NEVER SUBMIT A SECOND PREDICTION
+    if not prediction_id:
+        return {
+            "status": saved_status,
+            "image": None,
+            "recovered": False,
+            "message": (
+                "Prediction ID is unavailable. "
+                "Request requires reconciliation."
+            )
+        }
+
+    # RETRIEVE EXISTING REPLICATE PREDICTION
+    try:
+        check = requests.get(
+            f"{REPLICATE_API_URL}/predictions/{prediction_id}",
+            headers=replicate_headers(),
+            timeout=30
+        )
+
+        check.raise_for_status()
+        prediction = check.json()
+
+    except Exception as error:
+        print(
+            "IMAGE RECOVERY PREDICTION ERROR:",
+            repr(error),
+            flush=True
+        )
+
+        raise HTTPException(
+            status_code=503,
+            detail="Could not retrieve Replicate prediction."
+        )
+
+    provider_status = prediction.get("status")
+
+    # STILL PROCESSING
+    if provider_status in {
+        "starting",
+        "processing",
+        "queued"
+    }:
+        return {
+            "status": "processing",
+            "image": None,
+            "recovered": False
+        }
+
+    # PROVIDER CONFIRMED FAILURE
+    if provider_status in {
+        "failed",
+        "canceled"
+    }:
+        try:
+            thomas_ai.release_provider_budget(
+                reservation_id
+            )
+
+            thomas_ai.refund_credits(
+                user_id,
+                reservation_id,
+                quality
+            )
+
+            thomas_ai.update_image_request_status(
+                user_id,
+                parsed_request_id,
+                "failed",
+                prediction_id=prediction_id,
+                error_message=(
+                    prediction.get("error")
+                    or "Replicate generation failed."
+                )
+            )
+
+            return {
+                "status": "failed",
+                "image": None,
+                "recovered": True
+            }
+
+        except Exception as error:
+            print(
+                "IMAGE RECOVERY REFUND ERROR:",
+                repr(error),
+                flush=True
+            )
+
+            raise HTTPException(
+                status_code=503,
+                detail="Could not finalize failed image request."
+            )
+
+    # WAIT FOR A KNOWN SUCCESS STATE
+    if provider_status != "succeeded":
+        return {
+            "status": "unknown",
+            "image": None,
+            "recovered": False
+        }
+
+    # PROVIDER SUCCEEDED.
+    # DO NOT REFUND OR RELEASE THE RESERVATION.
+
+    # RECORD PROVIDER ACCOUNTING
+    accounting_recorded = False
+
+    try:
+        provider_cost = REPLICATE_PRICES[quality]
+
+        accounting_recorded = (
+            thomas_ai.record_generation(
+                user_id,
+                quality,
+                "replicate",
+                reservation_id,
+                REPLICATE_MODEL,
+                provider_cost
+            )
+        )
+
+    except Exception as accounting_error:
+        print(
+            "IMAGE RECOVERY ACCOUNTING ERROR:",
+            repr(accounting_error),
+            flush=True
+        )
+
+    # GET PROVIDER OUTPUT
+    output = prediction.get("output")
+
+    if isinstance(output, list):
+        output_url = output[0] if output else None
+    else:
+        output_url = output
+
+    if not output_url:
+        thomas_ai.update_image_request_status(
+            user_id,
+            parsed_request_id,
+            "delivery_pending",
+            prediction_id=prediction_id,
+            error_message="Replicate succeeded but output is unavailable."
+        )
+
+        return {
+            "status": "delivery_pending",
+            "image": None,
+            "accounting_status": (
+                "recorded" if accounting_recorded else "pending"
+            )
+        }
+
+    # DOWNLOAD PROVIDER IMAGE
+    try:
+        image_response = requests.get(
+            output_url,
+            timeout=60
+        )
+
+        image_response.raise_for_status()
+
+        image_data = image_response.content
+
+        if not image_data:
+            raise RuntimeError(
+                "Downloaded image is empty."
+            )
+
+        # SELECT ORIGINAL IMAGE DESTINATION
+        cloudinary_folder = (
+            "thomas_ai/generated"
+            if generation_type == "image_generate"
+            else "thomas_ai/edited"
+        )
+
+        # UPLOAD PERMANENT IMAGE
+        upload = thomas_ai.cloudinary.uploader.upload(
+            image_data,
+            folder=cloudinary_folder,
+            resource_type="image"
+        )
+
+        permanent_url = upload.get("secure_url")
+
+        if not permanent_url:
+            raise RuntimeError(
+                "Cloudinary did not return a permanent image URL."
+            )
+
+    except Exception as delivery_error:
+        print(
+            "IMAGE RECOVERY DELIVERY ERROR:",
+            repr(delivery_error),
+            flush=True
+        )
+
+        thomas_ai.update_image_request_status(
+            user_id,
+            parsed_request_id,
+            "delivery_pending",
+            prediction_id=prediction_id,
+            error_message=str(delivery_error)
+        )
+
+        return {
+            "status": "delivery_pending",
+            "image": None,
+            "accounting_status": (
+                "recorded" if accounting_recorded else "pending"
+            )
+        }
+
+    # SAVE COMPLETED RESULT
+    try:
+        updated = thomas_ai.update_image_request_status(
+            user_id,
+            parsed_request_id,
+            "completed",
+            prediction_id=prediction_id,
+            result_url=permanent_url,
+            error_message=None
+        )
+
+        if not updated:
+            # Another request may have completed it already.
+            connection = psycopg2.connect(
+                os.getenv("DATABASE_URL")
+            )
+
+            try:
+                with connection.cursor() as cur:
+                    cur.execute("""
+                        SELECT status, result_url
+                        FROM generation_requests
+                        WHERE user_id = %s::uuid
+                          AND request_id = %s::uuid
+                    """, (
+                        user_id,
+                        str(parsed_request_id)
+                    ))
+
+                    existing = cur.fetchone()
+
+            finally:
+                connection.close()
+
+            if existing and existing[0] == "completed":
+                return {
+                    "status": "completed",
+                    "image": existing[1],
+                    "recovered": True
+                }
+
+            raise RuntimeError(
+                "Could not save recovered image result."
+            )
+
+    except Exception as save_error:
+        print(
+            "IMAGE RECOVERY SAVE ERROR:",
+            repr(save_error),
+            flush=True
+        )
+
+        try:
+            thomas_ai.update_image_request_status(
+                user_id,
+                parsed_request_id,
+                "delivery_pending",
+                prediction_id=prediction_id,
+                error_message=str(save_error)
+            )
+        except Exception as status_error:
+            print(
+                "IMAGE RECOVERY STATUS ERROR:",
+                repr(status_error),
+                flush=True
+            )
+
+        raise HTTPException(
+            status_code=503,
+            detail="Image recovered but completion could not be confirmed."
+        )
+
+    return {
+        "status": "completed",
+        "image": permanent_url,
+        "recovered": True,
+        "accounting_status": (
+            "recorded" if accounting_recorded else "pending"
+        )
+    }
+    
 
 
 
