@@ -2327,14 +2327,15 @@ def update_image_request_status(
     result_url=None,
     error_message=None
 ):
-    allowed_statuses = {
-        "reserved",
-        "submitting",
-        "processing",
-        "completed",
-        "failed",
-        "unknown"
-    }
+     allowed_statuses = {
+    "reserved",
+    "submitting",
+    "processing",
+    "delivery_pending",
+    "completed",
+    "failed",
+    "unknown"
+}  
 
     if status not in allowed_statuses:
         raise ValueError("Invalid image request status.")
