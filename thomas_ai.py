@@ -38,6 +38,7 @@ import shutil
 import subprocess
 import tempfile
 import urllib.request
+import uuid
 
 print("STARTUP CHECK 1: BEFORE SCENEDETECT", flush=True)
 
@@ -4340,11 +4341,13 @@ async def paystack_webhook(request: Request):
         
 
 
+
 class ImageRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=1000)
     quality: str = "low"
     confirmed_credits: int | None = None
-    request_id: str
+    request_id: uuid.UUID
+    
 
 
 class CharacterReplaceRequest(BaseModel):
