@@ -2152,8 +2152,171 @@ def get_account_status(
             cursor.close()
         if connection:
             connection.close()
-            
-        
+
+
+def reserve_image_request(
+    user_id,
+    request_id,
+    amount,
+    quality,
+    generation_type,
+    request_hash
+):
+    connection = None
+
+    try:
+        connection = psycopg2.connect(
+            os.getenv("DATABASE_URL")
+        )
+
+        cursor = connection.cursor()
+
+        # Lock the user's account to serialize reservations.
+        cursor.execute("""
+            SELECT credits
+            FROM app_users
+            WHERE user_id = %s
+            FOR UPDATE;
+        """, (user_id,))
+
+        account = cursor.fetchone()
+
+        if not account:
+            raise HTTPException(
+                status_code=401,
+                detail="Account not found."
+            )
+
+        # Check whether this request already exists.
+        cursor.execute("""
+            SELECT
+                request_hash,
+                reservation_id,
+                status,
+                result_url
+            FROM generation_requests
+            WHERE user_id = %s
+              AND request_id = %s::uuid
+            FOR UPDATE;
+        """, (user_id, request_id))
+
+        existing = cursor.fetchone()
+
+        if existing:
+            if existing[0] != request_hash:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Request ID already used with different inputs."
+                )
+
+            connection.commit()
+
+            return {
+                "is_new": False,
+                "reservation_id": existing[1],
+                "status": existing[2],
+                "result_url": existing[3],
+                "balance": account[0]
+            }
+
+        # Deduct credits only for a new request.
+        cursor.execute("""
+            UPDATE app_users
+            SET credits = credits - %s
+            WHERE user_id = %s
+              AND credits >= %s
+            RETURNING credits;
+        """, (amount, user_id, amount))
+
+        result = cursor.fetchone()
+
+        if not result:
+            raise HTTPException(
+                status_code=402,
+                detail="Not enough credits."
+            )
+
+        new_balance = result[0]
+
+        reservation_id = str(uuid.uuid4())
+
+        # Record the credit reservation.
+        cursor.execute("""
+            INSERT INTO credit_transactions (
+                user_id,
+                amount,
+                transaction_type,
+                description,
+                reservation_id
+            )
+            VALUES (%s, %s, %s, %s, %s::uuid);
+        """, (
+            user_id,
+            -amount,
+            "generation_reservation",
+            f"Failed {quality} {generation_type} generation",
+            reservation_id
+        ))
+
+        # Register the generation request.
+        cursor.execute("""
+            INSERT INTO generation_requests (
+                user_id,
+                request_id,
+                generation_type,
+                request_hash,
+                quality,
+                credits_reserved,
+                reservation_id,
+                status
+            )
+            VALUES (
+                %s, %s::uuid, %s, %s, %s, %s, %s::uuid, 'reserved'
+            );
+        """, (
+            user_id,
+            request_id,
+            generation_type,
+            request_hash,
+            quality,
+            amount,
+            reservation_id
+        ))
+
+        connection.commit()
+
+        return {
+            "is_new": True,
+            "reservation_id": reservation_id,
+            "status": "reserved",
+            "result_url": None,
+            "balance": new_balance
+        }
+
+    except HTTPException:
+        if connection:
+            connection.rollback()
+        raise
+
+    except Exception as error:
+        if connection:
+            connection.rollback()
+
+        print(
+            "IMAGE REQUEST RESERVATION ERROR:",
+            repr(error),
+            flush=True
+        )
+
+        raise HTTPException(
+            status_code=503,
+            detail="Could not reserve generation credits."
+        )
+
+    finally:
+        if connection:
+            connection.close()
+
 
 def reserve_credits(user_id, amount, quality, generation_type="image"):
     connection = None
