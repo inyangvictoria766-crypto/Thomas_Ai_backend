@@ -2319,6 +2319,7 @@ def reserve_image_request(
             connection.close()
 
 
+
 def update_image_request_status(
     user_id,
     request_id,
@@ -2327,15 +2328,15 @@ def update_image_request_status(
     result_url=None,
     error_message=None
 ):
-     allowed_statuses = {
-    "reserved",
-    "submitting",
-    "processing",
-    "delivery_pending",
-    "completed",
-    "failed",
-    "unknown"
-}  
+    allowed_statuses = {
+        "reserved",
+        "submitting",
+        "processing",
+        "delivery_pending",
+        "completed",
+        "failed",
+        "unknown"
+    }
 
     if status not in allowed_statuses:
         raise ValueError("Invalid image request status.")
@@ -2399,7 +2400,7 @@ def update_image_request_status(
     finally:
         if connection:
             connection.close()
-            
+
 
 def reserve_credits(user_id, amount, quality, generation_type="image"):
     connection = None
