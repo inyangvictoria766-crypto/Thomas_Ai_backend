@@ -600,16 +600,27 @@ def replicate_generate(
         
 
 
+
 @app.post("/replicate/edit")
 async def replicate_edit(
     prompt: str = Form(...),
     quality: str = Form(...),
     confirmed_credits: int = Form(...),
+    request_id: str = Form(...),
     image: UploadFile = File(...),
     current_user: dict = Depends(thomas_ai.get_authenticated_user)
 ):
     prompt = prompt.strip()
     quality = quality.lower().strip()
+
+    # VALIDATE REQUEST ID
+    try:
+        request_id = str(uuid.UUID(request_id))
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid request ID."
+        )
 
     # VALIDATE PROMPT
     if not prompt or len(prompt) > 1000:
@@ -626,7 +637,10 @@ async def replicate_edit(
         )
 
     # VALIDATE IMAGE
-    if not image.content_type or not image.content_type.startswith("image/"):
+    if (
+        not image.content_type
+        or not image.content_type.startswith("image/")
+    ):
         raise HTTPException(
             status_code=400,
             detail="Please upload a valid image."
@@ -656,18 +670,71 @@ async def replicate_edit(
             }
         )
 
-    if current_user["credits"] < confirmed_credits:
-        raise HTTPException(
-            status_code=402,
-            detail="Insufficient credits."
-        )
+    # HASH THE ACTUAL IMAGE CONTENT.
+    image_hash = hashlib.sha256(image_data).hexdigest()
 
-    # RESERVE CUSTOMER CREDITS
-    new_balance, reservation_id = thomas_ai.reserve_credits(
-        current_user["user_id"],
-        confirmed_credits,
-        quality
+    request_payload = (
+        prompt.encode("utf-8")
+        + b"\0"
+        + quality.encode("utf-8")
+        + b"\0"
+        + image_hash.encode("utf-8")
+        + b"\0auto\0png\01"
     )
+
+    request_hash = hashlib.sha256(
+        request_payload
+    ).hexdigest()
+
+    # ATOMIC CUSTOMER CREDIT RESERVATION
+    reservation = thomas_ai.reserve_image_request(
+        current_user["user_id"],
+        request_id,
+        credits_required,
+        quality,
+        "image_edit",
+        request_hash
+    )
+
+    reservation_id = reservation["reservation_id"]
+    new_balance = reservation["balance"]
+
+    # HANDLE DUPLICATE REQUESTS
+    if not reservation["is_new"]:
+
+        existing_status = reservation["status"]
+
+        if existing_status == "completed":
+            return {
+                "image": reservation["result_url"],
+                "provider": "replicate",
+                "model": REPLICATE_MODEL,
+                "quality": quality,
+                "credits_used": credits_required,
+                "remaining_credits": new_balance,
+                "status": "success",
+                "accounting_status": "pending"
+            }
+
+        if existing_status == "failed":
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "This editing request failed. "
+                    "Use a new request ID for another attempt."
+                )
+            )
+
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": (
+                    "This editing request already exists. "
+                    "Do not submit it again."
+                ),
+                "request_status": existing_status
+            }
+        )
 
     # RESERVE PROVIDER BUDGET
     estimated_cost = (
@@ -675,11 +742,63 @@ async def replicate_edit(
         * REPLICATE_RESERVATION_MULTIPLIER
     )
 
-    if not thomas_ai.reserve_provider_budget(
-        "replicate",
-        reservation_id,
-        estimated_cost
-    ):
+    try:
+        budget_reserved = (
+            thomas_ai.reserve_provider_budget(
+                "replicate",
+                reservation_id,
+                estimated_cost
+            )
+        )
+
+    except Exception as error:
+        print(
+            "REPLICATE EDIT BUDGET ERROR:",
+            repr(error),
+            flush=True
+        )
+
+        try:
+            thomas_ai.update_image_request_status(
+                current_user["user_id"],
+                request_id,
+                "failed",
+                error_message="Provider budget reservation failed."
+            )
+        except Exception as status_error:
+            print(
+                "EDIT STATUS ERROR:",
+                repr(status_error),
+                flush=True
+            )
+
+        thomas_ai.refund_credits(
+            current_user["user_id"],
+            reservation_id,
+            quality
+        )
+
+        raise HTTPException(
+            status_code=503,
+            detail="Replicate budget reservation failed."
+        )
+
+    if not budget_reserved:
+
+        try:
+            thomas_ai.update_image_request_status(
+                current_user["user_id"],
+                request_id,
+                "failed",
+                error_message="Provider budget unavailable."
+            )
+        except Exception as status_error:
+            print(
+                "EDIT STATUS ERROR:",
+                repr(status_error),
+                flush=True
+            )
+
         thomas_ai.refund_credits(
             current_user["user_id"],
             reservation_id,
@@ -694,7 +813,11 @@ async def replicate_edit(
     generation_succeeded = False
     replicate_failed = False
     provider_request_started = False
-    timed_out = False
+    submission_uncertain = False
+
+    prediction_id = None
+    prediction = {}
+    accounting_recorded = False
 
     try:
 
@@ -712,75 +835,124 @@ async def replicate_edit(
                 "Cloudinary returned no original image URL."
             )
 
-        # REPLICATE AUTHENTICATION
         headers = {
-            "Authorization": f"Bearer {os.getenv('REPLICATE_API_TOKEN')}",
+            "Authorization": (
+                f"Bearer {os.getenv('REPLICATE_API_TOKEN')}"
+            ),
             "Content-Type": "application/json"
         }
+
+        # MARK REQUEST AS SUBMITTING
+        thomas_ai.update_image_request_status(
+            current_user["user_id"],
+            request_id,
+            "submitting"
+        )
 
         # START REPLICATE GENERATION
         provider_request_started = True
 
-        response = requests.post(
-            f"{REPLICATE_API_URL}/models/{REPLICATE_MODEL}/predictions",
-            headers=headers,
-            json={
-                "input": {
-                    "prompt": prompt,
-                    "input_images": [original_image_url],
-                    "quality": quality,
-                    "aspect_ratio": "auto",
-                    "output_format": "png",
-                    "number_of_images": 1
-                }
-            },
-            timeout=60
-        )
+        try:
+            response = requests.post(
+                f"{REPLICATE_API_URL}/models/{REPLICATE_MODEL}/predictions",
+                headers=headers,
+                json={
+                    "input": {
+                        "prompt": prompt,
+                        "input_images": [original_image_url],
+                        "quality": quality,
+                        "aspect_ratio": "auto",
+                        "output_format": "png",
+                        "number_of_images": 1
+                    }
+                },
+                timeout=60
+            )
 
-        if not response.ok:
+        except Exception:
+            submission_uncertain = True
+            raise
+
+        if response.status_code >= 500:
+            submission_uncertain = True
+            response.raise_for_status()
+
+        if response.status_code >= 400:
+            replicate_failed = True
+
             print(
                 "REPLICATE EDIT REJECTION:",
                 response.status_code,
                 response.text[:3000],
                 flush=True
             )
-            response.raise_for_status()
-        prediction = response.json()
 
-        prediction_id = prediction["id"]
+            response.raise_for_status()
+
+        try:
+            prediction = response.json()
+        except Exception:
+            submission_uncertain = True
+            raise RuntimeError(
+                "Could not read Replicate response."
+            )
+
+        prediction_id = prediction.get("id")
+
+        if not prediction_id:
+            submission_uncertain = True
+            raise RuntimeError(
+                "Replicate returned no prediction ID."
+            )
+
+        # SAVE PREDICTION ID BEFORE POLLING
+        thomas_ai.update_image_request_status(
+            current_user["user_id"],
+            request_id,
+            "processing",
+            prediction_id=prediction_id
+        )
 
         # POLL REPLICATE
         deadline = time.time() + 240
 
         while time.time() < deadline:
 
-            result = requests.get(
-                f"{REPLICATE_API_URL}/predictions/{prediction_id}",
-                headers=headers,
-                timeout=30
-            )
+            try:
+                result = requests.get(
+                    f"{REPLICATE_API_URL}/predictions/{prediction_id}",
+                    headers=headers,
+                    timeout=30
+                )
 
-            result.raise_for_status()
-            prediction = result.json()
+                result.raise_for_status()
+                prediction = result.json()
 
-            if prediction["status"] == "succeeded":
+            except Exception:
+                submission_uncertain = True
+                raise
+
+            status = prediction.get("status")
+
+            if status == "succeeded":
                 generation_succeeded = True
                 break
 
-            if prediction["status"] in ("failed", "canceled"):
+            if status in ("failed", "canceled"):
                 replicate_failed = True
 
                 raise RuntimeError(
-                    "Replicate editing failed."
+                    prediction.get("error")
+                    or "Replicate editing failed."
                 )
 
             time.sleep(2)
 
         if not generation_succeeded:
-            timed_out = True
+            submission_uncertain = True
 
             raise TimeoutError(
-                "Replicate editing timed out."
+                "Replicate editing is still processing."
             )
 
         # RECORD PROVIDER COST
@@ -830,7 +1002,15 @@ async def replicate_edit(
                 "Cloudinary returned no edited image URL."
             )
 
-        # LOG RESULTS
+        # MARK REQUEST COMPLETED
+        thomas_ai.update_image_request_status(
+            current_user["user_id"],
+            request_id,
+            "completed",
+            prediction_id=prediction_id,
+            result_url=permanent_url
+        )
+
         print(
             "REPLICATE EDIT ACCOUNTING:",
             accounting_recorded,
@@ -870,49 +1050,83 @@ async def replicate_edit(
             flush=True
         )
 
-        # RELEASE ONLY WHEN PROVIDER WAS NOT CONTACTED
-        # OR REPLICATE EXPLICITLY FAILED.
-        if not provider_request_started or replicate_failed:
+        # UNCERTAIN PROVIDER OUTCOME:
+        # Keep credits and provider budget reserved.
+        if submission_uncertain:
 
             try:
-                thomas_ai.release_provider_budget(
-                    reservation_id
+                thomas_ai.update_image_request_status(
+                    current_user["user_id"],
+                    request_id,
+                    "unknown",
+                    prediction_id=prediction_id,
+                    error_message=str(error)[:1000]
                 )
-
-            except Exception as release_error:
-
+            except Exception as status_error:
                 print(
-                    "EDIT RELEASE ERROR:",
-                    repr(release_error),
+                    "EDIT UNKNOWN STATUS ERROR:",
+                    repr(status_error),
                     flush=True
                 )
 
-        # REFUND CUSTOMER CREDITS
-        try:
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    "Editing outcome is uncertain. "
+                    "Do not resubmit this request."
+                )
+            )
+
+        # DEFINITE FAILURE OR DELIVERY FAILURE
+        if (
+            not provider_request_started
+            or replicate_failed
+            or generation_succeeded
+        ):
+
+            # Only release provider budget when Replicate
+            # definitely did not generate an image.
+            if not provider_request_started or replicate_failed:
+
+                try:
+                    thomas_ai.release_provider_budget(
+                        reservation_id
+                    )
+                except Exception as release_error:
+                    print(
+                        "EDIT RELEASE ERROR:",
+                        repr(release_error),
+                        flush=True
+                    )
+
+            # If generation succeeded, provider cost has
+            # already been recorded above. Preserve that record.
             thomas_ai.refund_credits(
                 current_user["user_id"],
                 reservation_id,
                 quality
             )
 
-        except Exception as refund_error:
-
-            print(
-                "EDIT REFUND ERROR:",
-                repr(refund_error),
-                flush=True
-            )
-
-        if timed_out:
-            raise HTTPException(
-                status_code=504,
-                detail="Replicate editing timed out. Provider cost requires reconciliation."
-            )
+            try:
+                thomas_ai.update_image_request_status(
+                    current_user["user_id"],
+                    request_id,
+                    "failed",
+                    prediction_id=prediction_id,
+                    error_message=str(error)[:1000]
+                )
+            except Exception as status_error:
+                print(
+                    "EDIT FAILED STATUS ERROR:",
+                    repr(status_error),
+                    flush=True
+                )
 
         raise HTTPException(
             status_code=502,
             detail="Image editing failed."
         )
+
 
 
 
