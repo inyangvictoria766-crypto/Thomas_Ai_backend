@@ -1,6 +1,7 @@
 import os
 import time
 import requests
+import hashlib
 
 from decimal import Decimal
 from fastapi import HTTPException, Depends
