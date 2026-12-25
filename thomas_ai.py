@@ -2318,6 +2318,87 @@ def reserve_image_request(
             connection.close()
 
 
+def update_image_request_status(
+    user_id,
+    request_id,
+    status,
+    prediction_id=None,
+    result_url=None,
+    error_message=None
+):
+    allowed_statuses = {
+        "reserved",
+        "submitting",
+        "processing",
+        "completed",
+        "failed",
+        "unknown"
+    }
+
+    if status not in allowed_statuses:
+        raise ValueError("Invalid image request status.")
+
+    if status == "completed" and not result_url:
+        raise ValueError(
+            "A completed image request must have a result URL."
+        )
+
+    connection = None
+
+    try:
+        connection = psycopg2.connect(
+            os.getenv("DATABASE_URL")
+        )
+        cursor = connection.cursor()
+
+        cursor.execute("""
+            UPDATE generation_requests
+            SET
+                status = %s,
+                provider_prediction_id = COALESCE(
+                    %s,
+                    provider_prediction_id
+                ),
+                result_url = COALESCE(
+                    %s,
+                    result_url
+                ),
+                error_message = %s,
+                updated_at = NOW()
+            WHERE user_id = %s
+              AND request_id = %s::uuid
+              AND status != 'completed'
+            RETURNING id;
+        """, (
+            status,
+            prediction_id,
+            result_url,
+            error_message,
+            user_id,
+            request_id
+        ))
+
+        updated = cursor.fetchone()
+        connection.commit()
+
+        return updated is not None
+
+    except Exception as error:
+        if connection:
+            connection.rollback()
+
+        print(
+            "IMAGE REQUEST STATUS UPDATE ERROR:",
+            repr(error),
+            flush=True
+        )
+        raise
+
+    finally:
+        if connection:
+            connection.close()
+            
+
 def reserve_credits(user_id, amount, quality, generation_type="image"):
     connection = None
     reservation_id = str(uuid.uuid4())
