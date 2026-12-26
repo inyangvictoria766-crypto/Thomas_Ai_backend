@@ -255,29 +255,79 @@ def upload_generated_media_to_cloudinary(
 
 
 
-
 def download_replicate_output(
     output_url: str,
-    destination_path: str
+    destination_path: str,
+    replicate_token: str | None = None,
 ) -> str:
     """Download a completed Replicate output to local storage."""
     import os
+    import urllib.parse
     import urllib.request
+    import urllib.error
 
-    if not output_url.startswith("https://"):
-        raise ValueError("Invalid Replicate output URL.")
+    if (
+        not isinstance(output_url, str)
+        or not output_url.startswith("https://")
+    ):
+        raise ValueError(
+            f"Invalid Replicate output URL: {output_url!r}"
+        )
+
+    parsed = urllib.parse.urlparse(output_url)
+    host = (parsed.hostname or "").lower()
 
     os.makedirs(
-    os.path.dirname(os.path.abspath(destination_path)),
-    exist_ok=True
+        os.path.dirname(os.path.abspath(destination_path)),
+        exist_ok=True,
     )
+
+    headers = {
+        "User-Agent": "ThomasAI/1.0"
+    }
 
     request = urllib.request.Request(
         output_url,
-        headers={"User-Agent": "ThomasAI/1.0"}
+        headers=headers,
     )
 
-    with urllib.request.urlopen(request, timeout=1200) as response:
+    try:
+        opener = urllib.request.urlopen(
+            request,
+            timeout=120,
+        )
+
+    except urllib.error.HTTPError as err:
+        # Retry with Bearer auth only for Replicate-owned hosts.
+        if (
+            err.code in (401, 403)
+            and replicate_token
+            and host.endswith("replicate.delivery")
+        ):
+            auth_headers = {
+                "User-Agent": "ThomasAI/1.0",
+                "Authorization": f"Bearer {replicate_token}",
+            }
+
+            request = urllib.request.Request(
+                output_url,
+                headers=auth_headers,
+            )
+
+            opener = urllib.request.urlopen(
+                request,
+                timeout=120,
+            )
+
+        else:
+            print(
+                f"DOWNLOAD ERROR: host={host} "
+                f"path={parsed.path} code={err.code}",
+                flush=True,
+            )
+            raise
+
+    with opener as response:
         if response.status != 200:
             raise RuntimeError(
                 f"Replicate download failed: HTTP {response.status}"
@@ -286,16 +336,20 @@ def download_replicate_output(
         with open(destination_path, "wb") as output_file:
             while True:
                 chunk = response.read(1024 * 1024)
+
                 if not chunk:
                     break
+
                 output_file.write(chunk)
 
-    if not os.path.isfile(destination_path) or os.path.getsize(destination_path) == 0:
+    if (
+        not os.path.isfile(destination_path)
+        or os.path.getsize(destination_path) == 0
+    ):
         raise RuntimeError("Downloaded output is empty.")
 
     return destination_path
     
-
 
 
 def finalize_generated_media(
