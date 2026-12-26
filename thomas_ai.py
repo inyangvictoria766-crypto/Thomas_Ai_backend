@@ -374,7 +374,11 @@ def finalize_generated_media(
     )
 
     try:
-        download_replicate_output(output_url, local_path)
+        download_replicate_output(
+            output_url,
+            local_path,
+            replicate_token=os.getenv("REPLICATE_API_TOKEN")
+        )
 
         permanent_url = upload_generated_media_to_cloudinary(
             local_path,
