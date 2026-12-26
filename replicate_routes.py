@@ -1418,29 +1418,6 @@ def recover_image_request(
     # PROVIDER SUCCEEDED.
     # DO NOT REFUND OR RELEASE THE RESERVATION.
 
-    # RECORD PROVIDER ACCOUNTING
-    accounting_recorded = False
-
-    try:
-        provider_cost = REPLICATE_PRICES[quality]
-
-        accounting_recorded = (
-            thomas_ai.record_generation(
-                user_id,
-                quality,
-                "replicate",
-                reservation_id,
-                REPLICATE_MODEL,
-                provider_cost
-            )
-        )
-
-    except Exception as accounting_error:
-        print(
-            "IMAGE RECOVERY ACCOUNTING ERROR:",
-            repr(accounting_error),
-            flush=True
-        )
 
     # GET PROVIDER OUTPUT
     output = prediction.get("output")
