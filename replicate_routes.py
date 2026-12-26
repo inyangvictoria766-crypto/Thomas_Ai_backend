@@ -1302,6 +1302,14 @@ def recover_image_request(
             "image": saved_result_url,
             "recovered": True
         }
+        
+    # ALREADY FAILED
+    if saved_status == "failed":
+        return {
+            "status": "failed",
+            "image": None,
+            "recovered": True
+        }
 
     # VALIDATE GENERATION TYPE
     if generation_type not in {
