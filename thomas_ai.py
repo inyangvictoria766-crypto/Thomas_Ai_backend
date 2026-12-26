@@ -7733,6 +7733,16 @@ def process_media_finalization_job():
 
                 job = cur.fetchone()
 
+                if job:
+    
+                    print(
+                        "MEDIA WORKER CLAIMED JOB:",
+                        job[0],
+                       "| TYPE:",
+                        job[2],
+                       flush=True
+                    )              
+
         connection.close()
         connection = None
 
