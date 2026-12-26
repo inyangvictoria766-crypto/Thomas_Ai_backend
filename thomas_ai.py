@@ -368,16 +368,37 @@ def finalize_generated_media(
     extension = ".mp4" if media_type == "video" else ".png"
 
     temp_dir = tempfile.gettempdir()
+
     local_path = os.path.join(
         temp_dir,
         f"thomas_ai_{generation_id}{extension}"
     )
 
     try:
+        print(
+            "MEDIA FINALIZATION: DOWNLOAD STARTED",
+            generation_id,
+            flush=True
+        )
+
         download_replicate_output(
             output_url,
             local_path,
             replicate_token=os.getenv("REPLICATE_API_TOKEN")
+        )
+
+        print(
+            "MEDIA FINALIZATION: DOWNLOAD COMPLETED",
+            generation_id,
+            "SIZE:",
+            os.path.getsize(local_path),
+            flush=True
+        )
+
+        print(
+            "MEDIA FINALIZATION: CLOUDINARY UPLOAD STARTED",
+            generation_id,
+            flush=True
         )
 
         permanent_url = upload_generated_media_to_cloudinary(
@@ -386,12 +407,18 @@ def finalize_generated_media(
             folder
         )
 
+        print(
+            "MEDIA FINALIZATION: CLOUDINARY UPLOAD COMPLETED",
+            generation_id,
+            flush=True
+        )
+
         return permanent_url
 
     finally:
         if os.path.exists(local_path):
             os.remove(local_path)
-            
+
 
 
 def save_generation_result(
