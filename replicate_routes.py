@@ -1450,22 +1450,55 @@ def recover_image_request(
     else:
         output_url = output
 
-    if not output_url:
-        thomas_ai.update_image_request_status(
-            user_id,
-            parsed_request_id,
-            "delivery_pending",
-            prediction_id=prediction_id,
-            error_message="Replicate succeeded but output is unavailable."
+    
+    # RECORD PROVIDER ACCOUNTING
+    accounting_recorded = False
+
+    try:
+        if generation_type == "image_generate":
+            metrics = prediction.get("metrics") or {}
+
+            if isinstance(output, list):
+                output_count = len(output)
+            else:
+                output_count = 1 if output else 0
+
+            model_variant = (
+                metrics.get("model_variant") or quality
+            )
+
+            actual_output_count = (
+                metrics.get("image_output_count") or output_count
+            )
+
+            provider_cost = (
+                REPLICATE_PRICES[model_variant]
+                * Decimal(str(actual_output_count))
+            )
+
+        else:
+            # Match the existing image-edit endpoint.
+            provider_cost = REPLICATE_PRICES[quality]
+
+        accounting_recorded = (
+            thomas_ai.record_generation(
+                user_id,
+                quality,
+                "replicate",
+                reservation_id,
+                REPLICATE_MODEL,
+                provider_cost
+            )
         )
 
-        return {
-            "status": "delivery_pending",
-            "image": None,
-            "accounting_status": (
-                "recorded" if accounting_recorded else "pending"
-            )
-        }
+    except Exception as accounting_error:
+        print(
+            "IMAGE RECOVERY ACCOUNTING ERROR:",
+            repr(accounting_error),
+            flush=True
+        )
+        
+    
 
     # DOWNLOAD PROVIDER IMAGE
     try:
