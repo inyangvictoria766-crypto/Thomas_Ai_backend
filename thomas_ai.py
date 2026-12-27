@@ -6211,7 +6211,6 @@ def register_user():
 # REPLICATE WAN 2.2 TEXT-TO-VIDEO
 # =====================================
 
-
 @app.post("/generate-video")
 def generate_video(
     data: dict,
@@ -6221,6 +6220,8 @@ def generate_video(
     import json
     import urllib.request
     import urllib.error
+
+    model = "wan-video/wan-2.2-t2v-fast"
 
     if VIDEO_CREDIT_COST <= 0:
         raise HTTPException(
@@ -6240,16 +6241,10 @@ def generate_video(
     num_frames = data.get("num_frames", 81)
 
     if not prompt:
-        raise HTTPException(
-            status_code=400,
-            detail="Prompt is required."
-        )
+        raise HTTPException(status_code=400, detail="Prompt is required.")
 
     if len(prompt) > 5000:
-        raise HTTPException(
-            status_code=400,
-            detail="Prompt is too long."
-        )
+        raise HTTPException(status_code=400, detail="Prompt is too long.")
 
     if aspect_ratio not in ["16:9", "9:16"]:
         raise HTTPException(
@@ -6287,9 +6282,7 @@ def generate_video(
 
     if not provider_reserved:
         refund_credits(
-            user_id,
-            reservation_id,
-            quality,
+            user_id, reservation_id, quality,
             generation_type="video"
         )
         raise HTTPException(
@@ -6312,24 +6305,23 @@ def generate_video(
                         %s, %s, 'replicate', 'processing',
                         %s::uuid, %s, 'pending'
                     )
-                """, (
-                    user_id,
-                    quality,
-                    reservation_id,
-                    "wan-video/wan-2.2-t2v-fast"
-                ))
+                """, (user_id, quality, reservation_id, model))
+
+                cur.execute("""
+                    INSERT INTO replicate_audio_video_jobs (
+                        reservation_id, user_id, model,
+                        duration, status
+                    )
+                    VALUES (%s::uuid, %s::uuid, %s, 5, 'processing')
+                """, (reservation_id, user_id, model))
 
     except Exception as error:
         print("VIDEO JOB INSERT ERROR:", repr(error), flush=True)
-
         refund_credits(
-            user_id,
-            reservation_id,
-            quality,
+            user_id, reservation_id, quality,
             generation_type="video"
         )
         release_provider_budget(reservation_id)
-
         raise HTTPException(
             status_code=503,
             detail="Could not create video job."
@@ -6340,7 +6332,6 @@ def generate_video(
             connection.close()
 
     # 4. Submit the Text-to-Video prediction.
-
     payload = {
         "input": {
             "prompt": prompt,
@@ -6352,12 +6343,10 @@ def generate_video(
             "interpolate_output": True,
             "optimize_prompt": False
         }
-        }
-
+    }
 
     request = urllib.request.Request(
-        "https://api.replicate.com/v1/models/"
-        "wan-video/wan-2.2-t2v-fast/predictions",
+        f"https://api.replicate.com/v1/models/{model}/predictions",
         data=json.dumps(payload).encode("utf-8"),
         headers={
             "Authorization": f"Bearer {api_key}",
@@ -6392,13 +6381,17 @@ def generate_video(
                         SET status = 'failed'
                         WHERE reservation_id = %s::uuid
                     """, (reservation_id,))
+
+                    cur.execute("""
+                        UPDATE replicate_audio_video_jobs
+                        SET status = 'failed'
+                        WHERE reservation_id = %s::uuid
+                    """, (reservation_id,))
         finally:
             connection.close()
 
         refund_credits(
-            user_id,
-            reservation_id,
-            quality,
+            user_id, reservation_id, quality,
             generation_type="video"
         )
         release_provider_budget(reservation_id)
@@ -6416,7 +6409,6 @@ def generate_video(
             reservation_id,
             flush=True
         )
-
         raise HTTPException(
             status_code=503,
             detail="Submission status is uncertain. Please contact support."
@@ -6435,16 +6427,11 @@ def generate_video(
                     """, (prediction_id, reservation_id))
 
                     cur.execute("""
-                        INSERT INTO media_finalization_jobs (
-                            generation_id,
-                            reservation_id,
-                            media_type,
-                            status
-                        )
-                        VALUES (%s, %s::uuid, 'video', 'pending')
-                        ON CONFLICT (generation_id) DO NOTHING
+                        UPDATE replicate_audio_video_jobs
+                        SET provider_request_id = %s,
+                            updated_at = NOW()
+                        WHERE reservation_id = %s::uuid
                     """, (prediction_id, reservation_id))
-
         finally:
             connection.close()
 
@@ -6456,7 +6443,6 @@ def generate_video(
             prediction_id,
             flush=True
         )
-
         raise HTTPException(
             status_code=503,
             detail="Video submitted, but job tracking needs reconciliation."
@@ -6551,7 +6537,6 @@ def get_video_status(
             connection.close()
 
 
-
 @app.post("/generate-image-video")
 def generate_image_video(
     data: dict,
@@ -6563,7 +6548,8 @@ def generate_image_video(
     import urllib.error
     from urllib.parse import urlparse
 
-    # Do not allow free generation while pricing is unset.
+    model = "wan-video/wan-2.2-i2v-fast"
+
     if VIDEO_CREDIT_COST <= 0:
         raise HTTPException(
             status_code=503,
@@ -6586,7 +6572,6 @@ def generate_image_video(
             detail="Enter a valid video prompt."
         )
 
-    # Accept images uploaded through your Cloudinary upload endpoint.
     parsed_url = urlparse(image_url)
     if (
         parsed_url.scheme != "https"
@@ -6651,25 +6636,28 @@ def generate_image_video(
                         %s, %s, 'replicate', 'processing',
                         %s::uuid, %s, 'pending'
                     )
-                """, (
-                    user_id,
-                    quality,
-                    reservation_id,
-                    VIDEO_MODEL
-                ))
+                """, (user_id, quality, reservation_id, model))
+
+                cur.execute("""
+                    INSERT INTO replicate_audio_video_jobs (
+                        reservation_id, user_id, model,
+                        duration, status
+                    )
+                    VALUES (%s::uuid, %s::uuid, %s, 5, 'processing')
+                """, (reservation_id, user_id, model))
+
     except Exception as error:
         print("VIDEO JOB INSERT ERROR:", repr(error), flush=True)
-
         refund_credits(
             user_id, reservation_id, quality,
             generation_type="video"
         )
         release_provider_budget(reservation_id)
-
         raise HTTPException(
             status_code=503,
             detail="Could not create video job."
         )
+
     finally:
         if connection:
             connection.close()
@@ -6689,9 +6677,7 @@ def generate_image_video(
     }
 
     request = urllib.request.Request(
-        "https://api.replicate.com/v1/models/"
-        + VIDEO_MODEL
-        + "/predictions",
+        f"https://api.replicate.com/v1/models/{model}/predictions",
         data=json.dumps(payload).encode("utf-8"),
         headers={
             "Authorization": f"Bearer {api_key}",
@@ -6725,6 +6711,12 @@ def generate_image_video(
                         SET status = 'failed'
                         WHERE reservation_id = %s::uuid
                     """, (reservation_id,))
+
+                    cur.execute("""
+                        UPDATE replicate_audio_video_jobs
+                        SET status = 'failed'
+                        WHERE reservation_id = %s::uuid
+                    """, (reservation_id,))
         finally:
             connection.close()
 
@@ -6740,8 +6732,6 @@ def generate_image_video(
         )
 
     except Exception as error:
-        # The request may have reached Replicate even if the response
-        # was lost. Keep reservations for reconciliation; do not refund.
         print(
             "VIDEO SUBMISSION RESULT UNKNOWN:",
             repr(error),
@@ -6749,14 +6739,12 @@ def generate_image_video(
             reservation_id,
             flush=True
         )
-
         raise HTTPException(
             status_code=503,
             detail="Submission status is uncertain. Please contact support."
         )
 
-    
-    # 5. Save Replicate's prediction ID for status polling.
+    # 5. Save Replicate's prediction ID.
     try:
         connection = psycopg2.connect(os.getenv("DATABASE_URL"))
         try:
@@ -6768,35 +6756,23 @@ def generate_image_video(
                         WHERE reservation_id = %s::uuid
                     """, (prediction_id, reservation_id))
 
-                    if cur.rowcount != 1:
-                        raise RuntimeError(
-                            "Could not match generation_history record."
-                        )
-
-                    # 6. Queue video for Cloudinary finalization.
                     cur.execute("""
-                        INSERT INTO media_finalization_jobs (
-                            generation_id,
-                            reservation_id,
-                            media_type,
-                            status
-                        )
-                        VALUES (%s, %s::uuid, 'video', 'pending')
-                        ON CONFLICT (generation_id) DO NOTHING
+                        UPDATE replicate_audio_video_jobs
+                        SET provider_request_id = %s,
+                            updated_at = NOW()
+                        WHERE reservation_id = %s::uuid
                     """, (prediction_id, reservation_id))
-
         finally:
             connection.close()
 
     except Exception as error:
         print(
-            "VIDEO TRACKING OR QUEUE ERROR:",
+            "VIDEO TRACKING ERROR:",
             repr(error),
             "PREDICTION:",
             prediction_id,
             flush=True
         )
-
         raise HTTPException(
             status_code=503,
             detail="Video submitted, but job tracking needs reconciliation."
@@ -6808,7 +6784,8 @@ def generate_image_video(
         "reservation_id": reservation_id,
         "credits": new_balance
     }
-        
+
+
         
 
 
