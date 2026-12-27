@@ -2334,7 +2334,7 @@ def get_audio_video_status(
                 provider=VIDEO_PROVIDER,
                 reservation_id=reservation_id,
                 model=model,
-                provider_cost_usd=estimate_audio_video_cost(duration)
+                provider_cost_usd=(thomas_ai.REPLICATE_VIDEO_ESTIMATED_COST if model in ("wan-video/wan-2.2-t2v-fast", "wan-video/wan-2.2-i2v-fast") else estimate_audio_video_cost(duration))
             )
 
             if accounting_ok:
