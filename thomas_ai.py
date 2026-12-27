@@ -255,12 +255,14 @@ def upload_generated_media_to_cloudinary(
 
 
 
+
 def download_replicate_output(
     output_url: str,
     destination_path: str,
     replicate_token: str | None = None,
 ) -> str:
     """Download a completed Replicate output to local storage."""
+
     import os
     import urllib.parse
     import urllib.request
@@ -298,31 +300,49 @@ def download_replicate_output(
         )
 
     except urllib.error.HTTPError as err:
-        # Retry with Bearer auth only for Replicate-owned hosts.
         if (
-            err.code in (401, 403)
-            and replicate_token
-            and host.endswith("replicate.delivery")
-        ):
-            auth_headers = {
-                "User-Agent": "ThomasAI/1.0",
-                "Authorization": f"Bearer {replicate_token}",
-            }
-
-            request = urllib.request.Request(
-                output_url,
-                headers=auth_headers,
+            err.code not in (401, 403)
+            or not replicate_token
+            or not (
+                host == "replicate.delivery"
+                or host.endswith(".replicate.delivery")
             )
+        ):
+            print(
+                "DOWNLOAD INITIAL REQUEST FAILED:",
+                "HOST:", host,
+                "HTTP:", err.code,
+                flush=True,
+            )
+            raise
 
+        print(
+            "DOWNLOAD: RETRYING WITH REPLICATE AUTH",
+            "HOST:", host,
+            flush=True,
+        )
+
+        auth_headers = {
+            "User-Agent": "ThomasAI/1.0",
+            "Authorization": f"Bearer {replicate_token}",
+        }
+
+        auth_request = urllib.request.Request(
+            output_url,
+            headers=auth_headers,
+        )
+
+        try:
             opener = urllib.request.urlopen(
-                request,
+                auth_request,
                 timeout=120,
             )
 
-        else:
+        except urllib.error.HTTPError as auth_error:
             print(
-                f"DOWNLOAD ERROR: host={host} "
-                f"path={parsed.path} code={err.code}",
+                "DOWNLOAD AUTHENTICATED RETRY FAILED:",
+                "HOST:", host,
+                "HTTP:", auth_error.code,
                 flush=True,
             )
             raise
