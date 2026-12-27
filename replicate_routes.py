@@ -2638,8 +2638,7 @@ def get_audio_video_status(
 
     # 9. Settle provider cost and record generation.
 
-    actual_cost = estimate_audio_video_cost(duration)
-
+    actual_cost = (thomas_ai.REPLICATE_VIDEO_ESTIMATED_COST if model in ("wan-video/wan-2.2-t2v-fast", "wan-video/wan-2.2-i2v-fast") else estimate_audio_video_cost(duration))
     accounting_ok = thomas_ai.record_generation(
         user_id=current_user["user_id"],
         quality="standard",
