@@ -2628,10 +2628,11 @@ def get_audio_video_status(
 
                 cur.execute("""
                     UPDATE generation_history
-                    SET status = 'success'
+                    SET status = 'success',
+                        result_url = %s
                     WHERE reservation_id = %s::uuid
                       AND status = 'processing'
-                """, (reservation_id,))
+                """, (permanent_url, reservation_id))
 
     finally:
         connection.close()
