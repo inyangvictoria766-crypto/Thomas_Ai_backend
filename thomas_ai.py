@@ -482,7 +482,7 @@ def create_consistent_character_replacement(
     min_scene_sec: float = 0.8,
     max_concurrency: int = 3,
     poll_interval_sec: float = 3.0,
-    max_wait_sec: float = 300.0,
+    max_wait_sec: float = 1800.0,
     cleanup_temp_cloudinary: bool = False,
 ) -> dict:
     """
