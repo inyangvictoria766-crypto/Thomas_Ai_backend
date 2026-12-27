@@ -6459,82 +6459,13 @@ def generate_video(
 # =====================================
 
 @app.get("/video-status/{video_id}")
-def get_video_status(
-    video_id: str,
-    user: dict = Depends(get_authenticated_user)
-):
-    import os
+def get_video_status(video_id: str):
+    from fastapi.responses import RedirectResponse
 
-    if not video_id or len(video_id) > 150:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid video ID."
-        )
-
-    connection = None
-
-    try:
-        connection = psycopg2.connect(
-            os.getenv("DATABASE_URL")
-        )
-
-        with connection.cursor() as cur:
-            cur.execute("""
-                SELECT result_url, status
-                FROM generation_history
-                WHERE provider_request_id = %s
-                  AND user_id = %s::uuid
-                  AND provider = 'replicate'
-                LIMIT 1
-            """, (
-                video_id,
-                user["user_id"]
-            ))
-
-            job = cur.fetchone()
-
-        if not job:
-            raise HTTPException(
-                status_code=404,
-                detail="Video job not found."
-            )
-
-        permanent_url, database_status = job
-
-        if permanent_url:
-            final_status = "completed"
-
-        elif database_status == "failed":
-            final_status = "error"
-
-        else:
-            final_status = "processing"
-
-        return {
-            "status": final_status,
-            "video_id": video_id,
-            "video_url": permanent_url,
-            "error": None
-        }
-
-    except HTTPException:
-        raise
-
-    except Exception as error:
-        print(
-            "VIDEO STATUS DATABASE ERROR:",
-            repr(error),
-            flush=True
-        )
-
-        raise HTTPException(
-            status_code=503,
-            detail="Could not retrieve video status."
-        )
-
-    finally:
-        if connection:
-            connection.close()
+    return RedirectResponse(
+        f"/replicate/audio-video-status/{video_id}",
+        status_code=307
+    )
 
 
 @app.post("/generate-image-video")
