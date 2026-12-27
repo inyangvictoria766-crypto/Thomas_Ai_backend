@@ -7754,14 +7754,13 @@ def process_media_finalization_job():
                 job = cur.fetchone()
 
                 if job:
-    
                     print(
                         "MEDIA WORKER CLAIMED JOB:",
                         job[0],
-                       "| TYPE:",
+                        "| TYPE:",
                         job[2],
-                       flush=True
-                    )              
+                        flush=True
+                    )
 
         connection.close()
         connection = None
@@ -7771,7 +7770,7 @@ def process_media_finalization_job():
 
         generation_id, reservation_id, media_type = job
 
-        # Get the original generation details.
+        # Get original generation details.
         connection = psycopg2.connect(os.getenv("DATABASE_URL"))
 
         with connection.cursor() as cur:
@@ -7793,7 +7792,7 @@ def process_media_finalization_job():
 
         user_id, quality, model = history
 
-        # Check Replicate directly from the backend.
+        # Check Replicate directly.
         api_token = os.getenv("REPLICATE_API_TOKEN")
 
         if not api_token:
@@ -7829,6 +7828,7 @@ def process_media_finalization_job():
                     """, (generation_id,))
 
             connection.close()
+            connection = None
             return
 
         # Replicate generation failed.
@@ -7873,6 +7873,7 @@ def process_media_finalization_job():
                 f"Unexpected Replicate status: {provider_status}"
             )
 
+        # Extract Replicate output URL.
         output = prediction.get("output")
 
         if isinstance(output, list):
@@ -7881,13 +7882,31 @@ def process_media_finalization_job():
             output_url = output
 
         if not output_url:
-            raise RuntimeError("Replicate returned no video output.")
+            raise RuntimeError(
+                "Replicate returned no video output."
+            )
 
-        # Download Replicate output and upload permanently to Cloudinary.
-        permanent_url = finalize_generated_media(
-            output_url=output_url,
-            media_type=media_type,
-            generation_id=generation_id
+        # Send the Replicate URL directly to Cloudinary.
+        # This matches the sound-enabled video pipeline.
+        uploaded = cloudinary.uploader.upload(
+            output_url,
+            resource_type="video",
+            folder=VIDEO_CLOUDINARY_FOLDER,
+            public_id=reservation_id,
+            overwrite=True
+        )
+
+        permanent_url = uploaded.get("secure_url")
+
+        if not permanent_url:
+            raise RuntimeError(
+                "Cloudinary returned no permanent video URL."
+            )
+
+        print(
+            "VIDEO CLOUDINARY UPLOAD SUCCESS:",
+            generation_id,
+            flush=True
         )
 
         # Save permanent URL before marking the job completed.
@@ -7948,7 +7967,6 @@ def process_media_finalization_job():
             flush=True
         )
 
-    
     except Exception as error:
         print(
             "MEDIA FINALIZATION ERROR:",
@@ -8024,6 +8042,9 @@ def process_media_finalization_job():
         finally:
             if connection:
                 connection.close()
+
+
+
 
 def media_finalization_worker():
     import time
