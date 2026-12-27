@@ -4488,7 +4488,7 @@ def submit_character_replacement(
         "video": video_url,
         "character_image": image_url,
         "resolution": "480",
-        "go_fast": True,
+        "go_fast": False,
         "merge_audio": True
     }
 
