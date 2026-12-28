@@ -2116,12 +2116,19 @@ def link_google(
                 "Google email does not match your Thomas AI account email."
             )
 
+    
+        cursor.execute("""
+            SELECT 1 FROM app_users
+            WHERE LOWER(email) = %s AND user_id != %s;
+        """, (email, current_user["user_id"]))
+        if cursor.fetchone():
+            raise HTTPException(409, "This email belongs to another account.")
+
         cursor.execute("""
             UPDATE app_users
-            SET google_sub = %s
+            SET google_sub = %s, email = %s
             WHERE user_id = %s;
-        """, (google_sub, current_user["user_id"]))
-
+        """, (google_sub, email, current_user["user_id"]))
         connection.commit()
 
         cursor.close()
