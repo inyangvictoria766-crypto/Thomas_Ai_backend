@@ -2068,7 +2068,21 @@ def link_google(
         existing_email, existing_google_sub = user
 
         if existing_google_sub == google_sub:
-            connection.rollback()
+            
+            if not existing_email:
+                
+                cursor.execute("""
+                    SELECT 1 FROM app_users
+                    WHERE LOWER(email) = %s AND user_id != %s;
+                """, (email, current_user["user_id"]))
+                if cursor.fetchone():
+                    raise HTTPException(409, "This email belongs to another account.")
+
+                cursor.execute("""
+                    UPDATE app_users SET email = %s WHERE user_id = %s;
+                """, (email, current_user["user_id"]))
+                connection.commit()
+
             return {
                 "status": "success",
                 "message": "Google account is already linked."
