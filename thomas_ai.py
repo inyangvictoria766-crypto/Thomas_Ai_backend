@@ -3607,7 +3607,19 @@ def buy_credits(
             detail="Payment service is not configured."
         )
 
-    user_email = current_user.get("email")
+    lookup = psycopg2.connect(os.getenv("DATABASE_URL"), connect_timeout=10)
+    try:
+        cur = lookup.cursor()
+        cur.execute(
+            "SELECT email FROM app_users WHERE user_id = %s;",
+            (current_user["user_id"],)
+        )
+        row = cur.fetchone()
+        cur.close()
+    finally:
+        lookup.close()
+
+    user_email = row[0] if row else None
 
     if not user_email:
         raise HTTPException(
