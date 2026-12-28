@@ -3640,7 +3640,7 @@ def buy_credits(
                 "Content-Type": "application/json"
             },
             json={
-                "email": data.email,
+                "email": user_email,
                 "amount": amount_to_charge,
                 "currency": payment_currency,
                 "reference": reference,
