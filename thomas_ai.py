@@ -1159,7 +1159,6 @@ def calculate_character_replace_credits(duration_seconds):
     
 class CreditPurchaseRequest(BaseModel):
     package: str
-    email: EmailStr
     pricing_region: str
     pricing_token: str
 
