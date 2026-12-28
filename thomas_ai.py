@@ -3586,6 +3586,14 @@ def buy_credits(
             detail="Payment service is not configured."
         )
 
+    user_email = current_user.get("email")
+
+    if not user_email:
+        raise HTTPException(
+            status_code=400,
+            detail="Your account has no email."
+        )
+
     reference = "thomas_" + uuid.uuid4().hex
     connection = None
 
