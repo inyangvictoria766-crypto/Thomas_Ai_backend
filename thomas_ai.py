@@ -3702,6 +3702,8 @@ def buy_credits(
             },
             timeout=30
         )
+        print("PAYSTACK STATUS:", response.status_code, flush=True)
+        print("PAYSTACK BODY:", response.text, flush=True)
 
         result = response.json()
         payment_data = result.get("data") or {}
@@ -3740,7 +3742,8 @@ def buy_credits(
             "pricing_region": pricing_region
         }
 
-    except requests.RequestException:
+    except requests.RequestException as e:
+        print("PAYSTACK REQUEST ERROR:", repr(e), flush=True)
         raise HTTPException(
             status_code=502,
             detail="Payment service temporarily unavailable."
