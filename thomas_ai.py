@@ -1699,6 +1699,7 @@ def get_authenticated_user(
             connection.close()
 
 
+
 @app.get("/history")
 def get_user_history(
     current_user: dict = Depends(get_authenticated_user)
@@ -1710,14 +1711,12 @@ def get_user_history(
         connection = psycopg2.connect(
             os.getenv("DATABASE_URL")
         )
-
         cursor = connection.cursor()
 
         user_id = current_user["user_id"]
-
         history = []
 
-        # 1. IMAGE GENERATIONS AND EDITS
+        # IMAGE GENERATIONS AND EDITS
         cursor.execute("""
             SELECT
                 request_id,
@@ -1741,10 +1740,10 @@ def get_user_history(
                 "type": row[1],
                 "status": row[2],
                 "result_url": row[3],
-                "created_at": row[4]
+                "created_at": row[4].isoformat() if row[4] else None
             })
 
-        # 2. VIDEO GENERATIONS
+        # VIDEO GENERATIONS
         cursor.execute("""
             SELECT
                 provider_request_id,
@@ -1767,10 +1766,10 @@ def get_user_history(
                 "duration": row[2],
                 "status": row[3],
                 "result_url": row[4],
-                "created_at": row[5]
+                "created_at": row[5].isoformat() if row[5] else None
             })
 
-        # 3. CHARACTER REPLACEMENT
+        # CHARACTER REPLACEMENT
         cursor.execute("""
             SELECT
                 generation_id,
@@ -1791,21 +1790,13 @@ def get_user_history(
                 "status": row[1],
                 "result_url": row[2],
                 "duration": row[3],
-                "created_at": row[4]
+                "created_at": row[4].isoformat() if row[4] else None
             })
 
-        # Sort newest first
         history.sort(
-            key=lambda item: item["created_at"],
+            key=lambda item: item["created_at"] or "",
             reverse=True
         )
-
-        # Convert timestamps into JSON-compatible strings
-        for item in history:
-            if item["created_at"]:
-                item["created_at"] = (
-                    item["created_at"].isoformat()
-                )
 
         return {
             "status": "success",
@@ -1819,7 +1810,6 @@ def get_user_history(
             repr(error),
             flush=True
         )
-
         raise HTTPException(
             500,
             "Could not retrieve generation history."
@@ -1831,6 +1821,7 @@ def get_user_history(
 
         if connection:
             connection.close()
+
 
 
 
