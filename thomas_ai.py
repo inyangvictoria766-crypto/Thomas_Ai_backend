@@ -1698,6 +1698,142 @@ def get_authenticated_user(
         if connection:
             connection.close()
 
+
+@app.get("/history")
+def get_user_history(
+    current_user: dict = Depends(get_authenticated_user)
+):
+    connection = None
+    cursor = None
+
+    try:
+        connection = psycopg2.connect(
+            os.getenv("DATABASE_URL")
+        )
+
+        cursor = connection.cursor()
+
+        user_id = current_user["user_id"]
+
+        history = []
+
+        # 1. IMAGE GENERATIONS AND EDITS
+        cursor.execute("""
+            SELECT
+                request_id,
+                generation_type,
+                status,
+                result_url,
+                created_at
+            FROM generation_requests
+            WHERE user_id = %s
+            AND generation_type IN (
+                'image_generate',
+                'image_edit'
+            )
+            AND status = 'completed'
+            AND result_url IS NOT NULL;
+        """, (user_id,))
+
+        for row in cursor.fetchall():
+            history.append({
+                "id": "image_" + str(row[0]),
+                "type": row[1],
+                "status": row[2],
+                "result_url": row[3],
+                "created_at": row[4]
+            })
+
+        # 2. VIDEO GENERATIONS
+        cursor.execute("""
+            SELECT
+                provider_request_id,
+                model,
+                duration,
+                status,
+                output_url,
+                created_at
+            FROM replicate_audio_video_jobs
+            WHERE user_id = %s
+            AND status = 'completed'
+            AND output_url IS NOT NULL;
+        """, (user_id,))
+
+        for row in cursor.fetchall():
+            history.append({
+                "id": "video_" + str(row[0]),
+                "type": "video",
+                "model": row[1],
+                "duration": row[2],
+                "status": row[3],
+                "result_url": row[4],
+                "created_at": row[5]
+            })
+
+        # 3. CHARACTER REPLACEMENT
+        cursor.execute("""
+            SELECT
+                generation_id,
+                status,
+                result_video_url,
+                duration_seconds,
+                created_at
+            FROM character_replacement_jobs
+            WHERE user_id = %s
+            AND status = 'completed'
+            AND result_video_url IS NOT NULL;
+        """, (user_id,))
+
+        for row in cursor.fetchall():
+            history.append({
+                "id": "character_" + str(row[0]),
+                "type": "character_replacement",
+                "status": row[1],
+                "result_url": row[2],
+                "duration": row[3],
+                "created_at": row[4]
+            })
+
+        # Sort newest first
+        history.sort(
+            key=lambda item: item["created_at"],
+            reverse=True
+        )
+
+        # Convert timestamps into JSON-compatible strings
+        for item in history:
+            if item["created_at"]:
+                item["created_at"] = (
+                    item["created_at"].isoformat()
+                )
+
+        return {
+            "status": "success",
+            "count": len(history),
+            "history": history
+        }
+
+    except Exception as error:
+        print(
+            "HISTORY RETRIEVAL ERROR:",
+            repr(error),
+            flush=True
+        )
+
+        raise HTTPException(
+            500,
+            "Could not retrieve generation history."
+        )
+
+    finally:
+        if cursor:
+            cursor.close()
+
+        if connection:
+            connection.close()
+
+
+
 def create_auth_session(cursor, user_id, credits):
     access_token = secrets.token_urlsafe(32)
 
