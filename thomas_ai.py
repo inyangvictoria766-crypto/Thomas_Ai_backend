@@ -3508,6 +3508,14 @@ def get_regional_pricing(request: Request):
         except Exception as e:
             print("REGIONAL PRICING ERROR:", repr(e))
 
+    sim_country = (request.headers.get("x-sim-country") or "").upper()
+
+    if sim_country == "NG":
+        country_code = "NG"
+
+    print("SIM:", repr(sim_country), "FINAL:", country_code)
+
+
     if not country_code:
         raise HTTPException(
             status_code=503,
