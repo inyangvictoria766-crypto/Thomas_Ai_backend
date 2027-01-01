@@ -4416,7 +4416,30 @@ async def paystack_webhook(request: Request):
         if status == "successful":
             connection.commit()
             return {"status": "already_processed"}
+        if status == "region_mismatch":
+            connection.commit()
+            return {"status": "region_mismatch"}
 
+        authorization = verified_payment.get("authorization") or {}
+        card_country = str(
+            authorization.get("country_code") or ""
+        ).upper()
+
+        if (
+            status == "pending"
+            and verified_metadata.get("pricing_region") == "NG"
+            and verified_payment.get("channel") == "card"
+            and card_country != "NG"
+        ):
+            cursor.execute("""
+                UPDATE payment_transactions
+                SET status = 'region_mismatch'
+                WHERE reference = %s;
+            """, (reference,))
+            connection.commit()
+            print("REGION MISMATCH:", reference, card_country, flush=True)
+            return {"status": "region_mismatch"}
+            
         if status != "pending":
             raise HTTPException(
                 status_code=400,
