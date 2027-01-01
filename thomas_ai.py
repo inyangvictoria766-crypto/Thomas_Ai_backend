@@ -1714,6 +1714,7 @@ def get_user_history(
         cursor = connection.cursor()
 
         user_id = current_user["user_id"]
+        print("HISTORY AUTHENTICATED USER:", user_id, flush=True)
         history = []
 
         # IMAGE GENERATIONS AND EDITS
