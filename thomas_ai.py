@@ -3482,7 +3482,10 @@ def debug_ip(request: Request):
     
 
 @app.get("/regional-pricing")
-def get_regional_pricing(request: Request):
+def get_regional_pricing(
+    request: Request,
+    current_user: dict = Depends(get_authenticated_user)
+):
     raw_ip = (request.headers.get("cf-connecting-ip") or "").strip()
     country_code = (request.headers.get("cf-ipcountry") or "").upper()
     print("PRICING HEADERS:", repr(raw_ip), repr(country_code))
@@ -3569,12 +3572,13 @@ def get_regional_pricing(request: Request):
         f"{issued_at}:{pricing_region}:{country_code or 'XX'}"
     )
 
+    
     pricing_signature = hmac.new(
         pricing_secret.encode("utf-8"),
-        pricing_payload.encode("utf-8"),
+        f"{pricing_payload}:{current_user['user_id']}".encode("utf-8"),
         hashlib.sha256
     ).hexdigest()
-
+    
     pricing_token = f"{pricing_payload}:{pricing_signature}"
 
     return {
@@ -3636,7 +3640,7 @@ def buy_credits(
 
         expected_signature = hmac.new(
             pricing_secret.encode("utf-8"),
-            pricing_payload.encode("utf-8"),
+            f"{pricing_payload}:{current_user['user_id']}".encode("utf-8"),
             hashlib.sha256
         ).hexdigest()
 
