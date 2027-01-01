@@ -3483,50 +3483,40 @@ def debug_ip(request: Request):
 
 @app.get("/regional-pricing")
 def get_regional_pricing(request: Request):
-    raw_ip = request.headers.get("cf-connecting-ip")
-    print("PRICING IP HEADER:", repr(raw_ip))
+    raw_ip = (request.headers.get("cf-connecting-ip") or "").strip()
+    country_code = (request.headers.get("cf-ipcountry") or "").upper()
+    print("PRICING HEADERS:", repr(raw_ip), repr(country_code))
 
-    country_code = None
-    detection_status = "unavailable"
-
-    try:
-        if raw_ip:
-            client_ip = str(
-                ipaddress.ip_address(raw_ip.strip())
-            )
-
-            if ipaddress.ip_address(client_ip).is_global:
-                geo_response = requests.get(
-                    f"https://ipwho.is/{client_ip}",
-                    timeout=5
-                )
-                geo_response.raise_for_status()
-
-                geo_data = geo_response.json()
-
-                if geo_data.get("success"):
-                    detected_code = (
-                        geo_data.get("country_code") or ""
-                    ).upper()
-
-                    if len(detected_code) == 2:
-                        country_code = detected_code
-                        detection_status = "success"
-
-    except Exception as e:
-        print("REGIONAL PRICING ERROR:", repr(e))
-
-        if hasattr(e, "response") and e.response is not None:
-            
-            print("GEO RESPONSE STATUS:", e.response.status_code)
-            print("GEO RESPONSE BODY:", e.response.text[:500])
-
+    # XX = unknown, T1 = Tor
+    if country_code in ("", "XX", "T1"):
         country_code = None
-        detection_status = "failed"
 
-    # Nigeria only when positively detected.
-    # Unknown countries use international pricing.
+        try:
+            ip = ipaddress.ip_address(raw_ip)
+
+            if ip.is_global:
+                res = requests.get(f"https://ipwho.is/{ip}", timeout=5)
+                res.raise_for_status()
+                data = res.json()
+
+                if data.get("success"):
+                    code = (data.get("country_code") or "").upper()
+                    country_code = code if len(code) == 2 else None
+                else:
+                    print("GEO FAILED:", data.get("message"))
+
+        except Exception as e:
+            print("REGIONAL PRICING ERROR:", repr(e))
+
+    if not country_code:
+        raise HTTPException(
+            status_code=503,
+            detail="Couldn't confirm your region. Please retry."
+        )
+
+    detection_status = "success"
     is_nigeria = country_code == "NG"
+    
 
     if is_nigeria:
         packages = CREDIT_PACKAGES
